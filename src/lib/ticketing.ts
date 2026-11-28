@@ -12,8 +12,7 @@ import {
   addTickets,
   getEventsRequiringTickets,
   removeTickets,
-  saveTicketSyncHistory,
-  userHasTicket
+  saveTicketSyncHistory
 } from '@/service/ticketing-service';
 import { isTicketingEnabled } from './environment';
 import { deduplicateBy } from '@/utils/list';
@@ -78,20 +77,20 @@ export const syncTickets = async () => {
           eventId
         ])
       ),
-      ([accountId, ticketString]) => `${accountId}/${ticketString}`
+      ([accountId, eventId]) => `${accountId}/${eventId}`
     );
 
     await inTransaction(async (client) => {
       await removeTickets(canceledTickets, client);
       await addTickets(paidTickets, client);
+      // This isn't the most performant way to do this, but fine for now
+      // TODO: Replace all this mess with a single DB query to delete all
+      // unticketed shifts in one fell swoop
       await Promise.all(
         accountsToCheck.map(async ([accountId, eventId]) => {
           // Check `hasTicket` in case other tickets still grant access
-          const hasTicket = await accountHasTicket(accountId, eventId);
+          const hasTicket = await accountHasTicket(accountId, eventId, client);
           if (!hasTicket) {
-            console.log(
-              `Account ${accountId} no longer has a ticket to event ${eventId}. Removing any volunteer shifts.`
-            );
             await removeAccountShiftsForEvent(accountId, eventId, client);
           }
         })

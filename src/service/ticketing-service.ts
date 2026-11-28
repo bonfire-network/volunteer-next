@@ -95,7 +95,7 @@ export const removeTicketRequirementsFromEvent = async (
  * Fetches the Events that require the specified Tickets
  * @param tickets List of ticket requirements to get events for
  * @param client Optional pool for transaction support
- * @returns
+ * @returns A map of ticketstrings to the events that require them
  */
 export const getEventsRequiringTickets = async (
   tickets: TicketString[],
@@ -273,15 +273,20 @@ export const userHasTicket = cache(async (userId: UserId, eventId: EventId): Pro
  * Returns whether or not an account has a ticket to an event
  * @param accountId The AccountId to check
  * @param eventId The EventId to check
+ * @param client Optional PoolClient for transaction support
  * @returns true if the account has a ticket to the event, or the event does not need tickets
  */
-export const accountHasTicket = cache(
-  async (accountId: AccountId, eventId: EventId): Promise<boolean> => {
-    if (!isTicketingEnabled()) {
-      return true; // Without a ticketing provider, we all "have tickets"
-    }
-    const res = await pool.query(
-      `
+export const accountHasTicket = async (
+  accountId: AccountId,
+  eventId: EventId,
+  client?: PoolClient
+): Promise<boolean> => {
+  if (!isTicketingEnabled()) {
+    return true; // Without a ticketing provider, we all "have tickets"
+  }
+  const db = client || pool;
+  const res = await db.query(
+    `
     SELECT (
       NOT EXISTS (SELECT 1 FROM ticket_requirement WHERE "eventId" = $2)
       OR EXISTS (
@@ -292,8 +297,7 @@ export const accountHasTicket = cache(
       )
     ) AS "hasTicket"
     `,
-      [accountId, eventId]
-    );
-    return res.rows[0].hasTicket;
-  }
-);
+    [accountId, eventId]
+  );
+  return res.rows[0].hasTicket;
+};

@@ -9,7 +9,9 @@ import {
   saveTicketSyncHistory,
   getTicketsForUser,
   removeTickets,
-  userHasTicket
+  userHasTicket,
+  accountHasTicket,
+  getEventsRequiringTickets
 } from './ticketing-service';
 
 // --- Mocks -----------------------------------------------------------------
@@ -595,4 +597,174 @@ describe('userHasTicket', () => {
       await expect(userHasTicket(USER_ID, EVENT_ID)).rejects.toThrow('connection lost');
     });
   });
+});
+
+describe('getEventsRequiringTickets', () => {
+  it.each([{ provider: undefined }, { provider: '' }, { provider: 'eventbrite' }])(
+    'returns an empty object without querying when TICKETING_PROVIDER is $provider',
+    async ({ provider }) => {
+      setProvider(provider);
+
+      await expect(getEventsRequiringTickets(['t1'])).resolves.toEqual({});
+
+      expect(mockQuery).not.toHaveBeenCalled();
+    }
+  );
+
+  it('returns an empty object without querying when there are no tickets', async () => {
+    await expect(getEventsRequiringTickets([])).resolves.toEqual({});
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it('looks up the requirements of all the tickets in one query', async () => {
+    await getEventsRequiringTickets(['t1', 't2']);
+
+    const { sql, params } = lastQuery();
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+    expect(sql).toContain('SELECT ticket, "eventId" FROM ticket_requirement');
+    expect(sql).toContain('WHERE ticket = ANY($1::text[])');
+    expect(params).toEqual([['t1', 't2']]);
+  });
+
+  it('groups the events by the ticket that they require', async () => {
+    mockQuery.mockResolvedValueOnce({
+      rows: [
+        { ticket: 't1', eventId: 'event-1' },
+        { ticket: 't1', eventId: 'event-2' },
+        { ticket: 't2', eventId: 'event-1' }
+      ]
+    });
+
+    await expect(getEventsRequiringTickets(['t1', 't2'])).resolves.toEqual({
+      t1: ['event-1', 'event-2'],
+      t2: ['event-1']
+    });
+  });
+
+  it('leaves out tickets that no event requires', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [{ ticket: 't1', eventId: 'event-1' }] });
+
+    const result = await getEventsRequiringTickets(['t1', 't2']);
+
+    expect(Object.keys(result)).toEqual(['t1']);
+  });
+
+  it('returns an empty object when no event requires any of the tickets', async () => {
+    await expect(getEventsRequiringTickets(['t1'])).resolves.toEqual({});
+  });
+
+  it('uses the pool when no client is given', async () => {
+    await getEventsRequiringTickets(['t1']);
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the provided client instead of the pool', async () => {
+    const { client, query } = makeClient();
+
+    await getEventsRequiringTickets(['t1'], client);
+
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(lastQuery(query).params).toEqual([['t1']]);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it('propagates database errors', async () => {
+    mockQuery.mockRejectedValueOnce(new Error('connection lost'));
+    await expect(getEventsRequiringTickets(['t1'])).rejects.toThrow('connection lost');
+  });
+});
+
+describe('accountHasTicket', () => {
+  const ACCOUNT_ID = 'acc-1';
+
+  /** The pool's next query returns this value for the "hasTicket" column. */
+  const mockHasTicket = (hasTicket: boolean) =>
+    mockQuery.mockResolvedValueOnce({ rows: [{ hasTicket }] });
+
+  it.each([{ provider: undefined }, { provider: '' }, { provider: 'eventbrite' }])(
+    'returns true without querying when TICKETING_PROVIDER is $provider',
+    async ({ provider }) => {
+      setProvider(provider);
+
+      await expect(accountHasTicket(ACCOUNT_ID, EVENT_ID)).resolves.toBe(true);
+
+      expect(mockQuery).not.toHaveBeenCalled();
+    }
+  );
+
+  describe('when ticketing is enabled', () => {
+    it('asks the database once, with the account id and the event id in that order', async () => {
+      mockHasTicket(true);
+
+      await accountHasTicket(ACCOUNT_ID, EVENT_ID);
+
+      expect(mockQuery).toHaveBeenCalledTimes(1);
+      expect(lastQuery().params).toEqual([ACCOUNT_ID, EVENT_ID]);
+    });
+
+    it('checks for ticket requirements on the event, and for a matching ticket on the account', async () => {
+      mockHasTicket(true);
+
+      await accountHasTicket(ACCOUNT_ID, EVENT_ID);
+
+      const { sql } = lastQuery();
+      expect(sql).toContain('NOT EXISTS (SELECT 1 FROM ticket_requirement WHERE "eventId" = $2)');
+      expect(sql).toContain('FROM account_ticket atk');
+      expect(sql).toContain('JOIN ticket_requirement tr ON tr.ticket = atk.ticket');
+      expect(sql).toContain('WHERE atk."accountId" = $1 AND tr."eventId" = $2');
+      expect(sql).toContain('AS "hasTicket"');
+    });
+
+    it.each([{ hasTicket: true }, { hasTicket: false }])(
+      'returns $hasTicket when the database says $hasTicket',
+      async ({ hasTicket }) => {
+        mockHasTicket(hasTicket);
+
+        await expect(accountHasTicket(ACCOUNT_ID, EVENT_ID)).resolves.toBe(hasTicket);
+      }
+    );
+
+    it('uses the value of the hasTicket column, not the number of rows returned', async () => {
+      mockQuery.mockResolvedValueOnce({ rows: [{ hasTicket: false }], rowCount: 1 });
+
+      await expect(accountHasTicket(ACCOUNT_ID, EVENT_ID)).resolves.toBe(false);
+    });
+
+    it('propagates database errors', async () => {
+      mockQuery.mockRejectedValueOnce(new Error('connection lost'));
+
+      await expect(accountHasTicket(ACCOUNT_ID, EVENT_ID)).rejects.toThrow('connection lost');
+    });
+  });
+
+  // syncTickets calls this inside a transaction, after removing and adding tickets that
+  // are not committed yet. A query on the pool can't see those changes, so it needs to run
+  // on the transaction's client. These tests are expected to FAIL until accountHasTicket
+  // accepts an optional client (and is no longer wrapped in cache(), which can't memoize
+  // calls that include a client).
+  describe('with a transaction client (expected to fail until accountHasTicket accepts one)', () => {
+    const accountHasTicketWithClient = accountHasTicket as unknown as (
+      accountId: AccountId,
+      eventId: EventId,
+      client?: PoolClient
+    ) => Promise<boolean>;
+
+    it('uses the provided client instead of the pool', async () => {
+      const { client, query } = makeClient();
+      query.mockResolvedValueOnce({ rows: [{ hasTicket: false }] });
+
+      await expect(accountHasTicketWithClient(ACCOUNT_ID, EVENT_ID, client)).resolves.toBe(false);
+
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(lastQuery(query).params).toEqual([ACCOUNT_ID, EVENT_ID]);
+      expect(mockQuery).not.toHaveBeenCalled();
+    });
+  });
+
+  // The decision itself lives in the SQL, so a mocked pool can't verify it. Cover these with
+  // a test against a real Postgres, using the migration scripts to create the tables.
+  it.todo('is true when the event has no ticket requirements');
+  it.todo('is true when the account has a ticket that meets one of the event’s requirements');
+  it.todo('is false when the event has requirements and the account holds none of those tickets');
+  it.todo('only counts tickets saved for the given account');
 });
