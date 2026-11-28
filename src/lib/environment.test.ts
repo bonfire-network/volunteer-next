@@ -1,3 +1,5 @@
+import { isTicketingEnabled } from './environment';
+
 // --- Environment ---------------------------------------------------------------
 
 const ENV_KEYS = ['TICKETING_PROVIDER'] as const;
@@ -18,8 +20,6 @@ afterAll(() => {
 });
 
 // --- isTicketingEnabled -------------------------------------------------------------------
-
-import { isTicketingEnabled } from './environment';
 
 describe('isTicketingEnabled', () => {
   it.each([

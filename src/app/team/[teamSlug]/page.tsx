@@ -34,8 +34,7 @@ import {
   getPermissionsProfile
 } from '@/utils/permissions';
 import { recordToShiftFilters } from '@/utils/shift-filters';
-import { InfoCircledIcon } from '@radix-ui/react-icons';
-import { Callout, Flex, Heading } from '@radix-ui/themes';
+import { Flex, Heading } from '@radix-ui/themes';
 import { getTranslations } from 'next-intl/server';
 import { revalidatePath } from 'next/cache';
 import { notFound, unauthorized } from 'next/navigation';
