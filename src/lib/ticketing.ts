@@ -6,8 +6,18 @@
 
 import { inTransaction } from '@/db';
 import { getOrders, getOrganiser, getOrganisers } from '@/service/pretix-service';
-import { addTickets, removeTickets, saveTicketSyncHistory } from '@/service/ticketing-service';
+import { removeAccountShiftsForEvent } from '@/service/shift-service';
+import {
+  accountHasTicket,
+  addTickets,
+  getEventsRequiringTickets,
+  removeTickets,
+  saveTicketSyncHistory,
+  userHasTicket
+} from '@/service/ticketing-service';
 import { isTicketingEnabled } from './environment';
+import { deduplicateBy } from '@/utils/list';
+import { ticketToString } from '@/utils/ticket';
 
 /**
  * Fetches all purchased tickets from the ticketing provider
@@ -31,38 +41,61 @@ export const syncTickets = async () => {
       )
     ).flat();
 
-    const accountTickets = orders.reduce<{
-      paid: Record<AccountId, OrderedTicket[]>;
-      canceled: Record<AccountId, OrderedTicket[]>;
-    }>(
-      (map, { organiser, order }) => {
-        const status =
-          order.status === 'p' ? 'paid' : order.status === 'c' ? 'canceled' : undefined;
-        if (!order.customer || !status) {
-          return map;
-        }
-        for (const position of order.positions) {
-          const positionStatus = status === 'canceled' || position.canceled ? 'canceled' : 'paid';
-          if (!map[positionStatus][order.customer]) {
-            map[positionStatus][order.customer] = [];
-          }
-          map[positionStatus][order.customer].push({
-            provider: 'pretix',
-            organiser,
-            event: order.event,
-            id: position.item,
-            orderRef: `${organiser}/${order.event}/${order.code}`
-          });
-        }
-        return map;
-      },
-      { paid: {}, canceled: {} }
+    const paidTickets: [AccountId, OrderedTicket][] = [];
+    const canceledTickets: [AccountId, OrderedTicket][] = [];
+    for (const { order, organiser } of orders) {
+      const status = order.status === 'p' ? 'paid' : order.status === 'c' ? 'canceled' : undefined;
+      if (!order.customer || !status) {
+        continue;
+      }
+      for (const position of order.positions) {
+        const ticket: OrderedTicket = {
+          provider: 'pretix',
+          organiser,
+          event: order.event,
+          id: position.item,
+          orderRef: `${organiser}/${order.event}/${order.code}`
+        };
+        const positionStatus = status === 'canceled' || position.canceled ? 'canceled' : 'paid';
+        (positionStatus === 'canceled' ? canceledTickets : paidTickets).push([
+          order.customer,
+          ticket
+        ]);
+      }
+    }
+
+    const uniqueCanceledTickets = deduplicateBy(
+      canceledTickets.map<Ticket>(([, ticket]) => ticket),
+      ticketToString
+    );
+    const eventsRequiring = await getEventsRequiringTickets(
+      uniqueCanceledTickets.map(ticketToString)
+    );
+    const accountsToCheck = deduplicateBy(
+      canceledTickets.flatMap(([accountId, ticket]) =>
+        (eventsRequiring[ticketToString(ticket)] ?? []).map<[AccountId, EventId]>((eventId) => [
+          accountId,
+          eventId
+        ])
+      ),
+      ([accountId, ticketString]) => `${accountId}/${ticketString}`
     );
 
     await inTransaction(async (client) => {
-      await removeTickets(accountTickets.canceled, client);
-      await addTickets(accountTickets.paid, client);
-      // TODO: Cancel volunteer shifts for any refunded tickets
+      await removeTickets(canceledTickets, client);
+      await addTickets(paidTickets, client);
+      await Promise.all(
+        accountsToCheck.map(async ([accountId, eventId]) => {
+          // Check `hasTicket` in case other tickets still grant access
+          const hasTicket = await accountHasTicket(accountId, eventId);
+          if (!hasTicket) {
+            console.log(
+              `Account ${accountId} no longer has a ticket to event ${eventId}. Removing any volunteer shifts.`
+            );
+            await removeAccountShiftsForEvent(accountId, eventId, client);
+          }
+        })
+      );
       await saveTicketSyncHistory(provider, 'success', client);
     });
   } catch (e) {

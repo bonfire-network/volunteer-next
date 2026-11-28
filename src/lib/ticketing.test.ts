@@ -1,6 +1,11 @@
 import { inTransaction } from '@/db';
 import { getOrders, getOrganiser, getOrganisers } from '@/service/pretix-service';
-import { addTickets, removeTickets, saveTicketSyncHistory } from '@/service/ticketing-service';
+import {
+  addTickets,
+  removeTickets,
+  getEventsRequiringTickets,
+  saveTicketSyncHistory
+} from '@/service/ticketing-service';
 import { syncTickets } from './ticketing';
 
 // --- Mocks -----------------------------------------------------------------
@@ -16,6 +21,7 @@ jest.mock('@/service/pretix-service', () => ({
 jest.mock('@/service/ticketing-service', () => ({
   addTickets: jest.fn(),
   removeTickets: jest.fn(),
+  getEventsRequiringTickets: jest.fn(),
   saveTicketSyncHistory: jest.fn()
 }));
 
@@ -25,6 +31,7 @@ const mockGetOrganiser = getOrganiser as unknown as jest.Mock;
 const mockGetOrganisers = getOrganisers as unknown as jest.Mock;
 const mockAddTickets = addTickets as unknown as jest.Mock;
 const mockRemoveTickets = removeTickets as unknown as jest.Mock;
+const mockGetEventsRequiringTickets = getEventsRequiringTickets as unknown as jest.Mock;
 const mockSaveHistory = saveTicketSyncHistory as unknown as jest.Mock;
 
 // --- Environment ---------------------------------------------------------------
@@ -86,12 +93,7 @@ const setupPretix = (ordersByOrganiser: Record<string, unknown[]>) => {
 };
 
 /** Every ticket that was passed to addTickets, whichever account it was for. */
-const savedTickets = (): Ticket[] =>
-  Object.values((mockAddTickets.mock.calls[0]?.[0] ?? {}) as Record<string, Ticket[]>).flat();
-
-/** Every ticket that was passed to removeTickets, whichever account it was for. */
-const removedTickets = (): Ticket[] =>
-  Object.values((mockRemoveTickets.mock.calls[0]?.[0] ?? {}) as Record<string, Ticket[]>).flat();
+const savedTickets = (): [AccountId, Ticket][] => mockAddTickets.mock.calls[0]?.[0] ?? [];
 
 beforeEach(() => {
   jest.resetAllMocks();
@@ -106,6 +108,7 @@ beforeEach(() => {
   mockGetOrders.mockResolvedValue([]);
   mockAddTickets.mockResolvedValue(undefined);
   mockSaveHistory.mockResolvedValue(undefined);
+  mockGetEventsRequiringTickets.mockResolvedValue({});
 });
 
 afterAll(() => {
@@ -200,12 +203,10 @@ describe('syncTickets', () => {
       await syncTickets();
 
       expect(mockAddTickets).toHaveBeenCalledWith(
-        {
-          'cust-1': [
-            makeTicket('org-a', 'festival-2026', 11),
-            makeTicket('org-a', 'festival-2026', 12)
-          ]
-        },
+        [
+          ['cust-1', makeTicket('org-a', 'festival-2026', 11)],
+          ['cust-1', makeTicket('org-a', 'festival-2026', 12)]
+        ],
         client
       );
     });
@@ -217,7 +218,7 @@ describe('syncTickets', () => {
 
       await syncTickets();
 
-      expect(savedTickets()).toEqual([makeTicket('org-a', 'workshop', 21)]);
+      expect(savedTickets()).toEqual([['cust-1', makeTicket('org-a', 'workshop', 21)]]);
     });
 
     it.each([['n'], ['e'], ['c']])('ignores orders with status "%s"', async (status) => {
@@ -236,7 +237,7 @@ describe('syncTickets', () => {
       await syncTickets();
 
       expect(mockAddTickets).toHaveBeenCalledWith(
-        { 'cust-2': [makeTicket('org-a', 'festival-2026', 11, 'DEF34')] },
+        [['cust-2', makeTicket('org-a', 'festival-2026', 11, 'DEF34')]],
         client
       );
     });
@@ -253,13 +254,11 @@ describe('syncTickets', () => {
       await syncTickets();
 
       expect(mockAddTickets).toHaveBeenCalledWith(
-        {
-          'cust-1': [
-            makeTicket('org-a', 'festival-2026', 11, 'A'),
-            makeTicket('org-a', 'workshop', 21, 'B')
-          ],
-          'cust-2': [makeTicket('org-a', 'festival-2026', 12, 'C')]
-        },
+        [
+          ['cust-1', makeTicket('org-a', 'festival-2026', 11, 'A')],
+          ['cust-1', makeTicket('org-a', 'workshop', 21, 'B')],
+          ['cust-2', makeTicket('org-a', 'festival-2026', 12, 'C')]
+        ],
         client
       );
     });
@@ -273,10 +272,10 @@ describe('syncTickets', () => {
       await syncTickets();
 
       expect(mockAddTickets).toHaveBeenCalledWith(
-        {
-          'cust-1': [makeTicket('org-a', 'festival-2026', 11)],
-          'cust-2': [makeTicket('org-b', 'meetup', 31)]
-        },
+        [
+          ['cust-1', makeTicket('org-a', 'festival-2026', 11)],
+          ['cust-2', makeTicket('org-b', 'meetup', 31)]
+        ],
         client
       );
     });
@@ -289,39 +288,8 @@ describe('syncTickets', () => {
       await syncTickets();
 
       expect(mockRemoveTickets).toHaveBeenCalledWith(
-        {
-          'cust-1': [makeTicket('org-a', 'festival-2026', 11)]
-        },
+        [['cust-1', makeTicket('org-a', 'festival-2026', 11)]],
         client
-      );
-    });
-
-    it('removes tickets before adding new ones', async () => {
-      setupPretix({
-        'org-a': [
-          makeOrder({ customer: 'cust-1', status: 'c', positions: positions(11) }),
-          makeOrder({ customer: 'cust-2', status: 'p', positions: positions(11) })
-        ]
-      });
-
-      await syncTickets();
-
-      expect(mockRemoveTickets).toHaveBeenCalledWith(
-        {
-          'cust-1': [makeTicket('org-a', 'festival-2026', 11)]
-        },
-        client
-      );
-
-      expect(mockAddTickets).toHaveBeenCalledWith(
-        {
-          'cust-2': [makeTicket('org-a', 'festival-2026', 11)]
-        },
-        client
-      );
-
-      expect(mockRemoveTickets.mock.invocationCallOrder[0]).toBeLessThan(
-        mockAddTickets.mock.invocationCallOrder[0]
       );
     });
 

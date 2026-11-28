@@ -91,28 +91,58 @@ export const removeTicketRequirementsFromEvent = async (
   );
 };
 
-const getAccountTicketParams = (accountTickets: Record<AccountId, OrderedTicket[]>) => {
+/**
+ * Fetches the Events that require the specified Tickets
+ * @param tickets List of ticket requirements to get events for
+ * @param client Optional pool for transaction support
+ * @returns
+ */
+export const getEventsRequiringTickets = async (
+  tickets: TicketString[],
+  client?: PoolClient
+): Promise<Record<TicketString, EventId[]>> => {
+  if (!isTicketingEnabled() || tickets.length === 0) {
+    return {};
+  }
+  const db = client || pool;
+  const res = await db.query(
+    `
+    SELECT ticket, "eventId"
+    FROM ticket_requirement
+    WHERE ticket = ANY($1::text[])
+    `,
+    [tickets]
+  );
+  const eventsByTicket: Record<TicketString, EventId[]> = {};
+  for (const row of res.rows) {
+    if (!eventsByTicket[row.ticket]) {
+      eventsByTicket[row.ticket] = [];
+    }
+    eventsByTicket[row.ticket].push(row.eventId);
+  }
+  return eventsByTicket;
+};
+
+const getAccountTicketParams = (accountTickets: [AccountId, OrderedTicket][]) => {
   const accountIdsParam: AccountId[] = [];
   const ticketsParam: TicketString[] = [];
   const orderRefsParam: string[] = [];
-  for (const [accountId, tickets] of Object.entries(accountTickets)) {
-    for (const ticket of tickets) {
-      accountIdsParam.push(accountId);
-      ticketsParam.push(ticketToString(ticket));
-      orderRefsParam.push(ticket.orderRef);
-    }
+  for (const [accountId, ticket] of accountTickets) {
+    accountIdsParam.push(accountId);
+    ticketsParam.push(ticketToString(ticket));
+    orderRefsParam.push(ticket.orderRef);
   }
   return { accountIdsParam, ticketsParam, orderRefsParam };
 };
 
 /**
  * Saves tickets to the database, by accountId
- * @param accountTickets Tickets to add, by AccountId
+ * @param accountTickets list of Account+Ticket pairs to add
  * @param client Optional PoolClient for transactions
  * @returns Promise<void>
  */
 export const addTickets = async (
-  accountTickets: Record<AccountId, OrderedTicket[]>,
+  accountTickets: [AccountId, OrderedTicket][],
   client?: PoolClient
 ) => {
   if (!isTicketingEnabled()) {
@@ -137,12 +167,12 @@ export const addTickets = async (
 
 /**
  * Removes tickets from the database, by accountId
- * @param accountTickets Tickets to remove, by AccountId
+ * @param accountTickets list of Account+Ticket pairs to remove
  * @param client Optional PoolClient for transactions
  * @returns Promise<void>
  */
 export const removeTickets = async (
-  accountTickets: Record<AccountId, OrderedTicket[]>,
+  accountTickets: [AccountId, OrderedTicket][],
   client?: PoolClient
 ) => {
   if (!isTicketingEnabled()) {
@@ -238,3 +268,32 @@ export const userHasTicket = cache(async (userId: UserId, eventId: EventId): Pro
   );
   return res.rows[0].hasTicket;
 });
+
+/**
+ * Returns whether or not an account has a ticket to an event
+ * @param accountId The AccountId to check
+ * @param eventId The EventId to check
+ * @returns true if the account has a ticket to the event, or the event does not need tickets
+ */
+export const accountHasTicket = cache(
+  async (accountId: AccountId, eventId: EventId): Promise<boolean> => {
+    if (!isTicketingEnabled()) {
+      return true; // Without a ticketing provider, we all "have tickets"
+    }
+    const res = await pool.query(
+      `
+    SELECT (
+      NOT EXISTS (SELECT 1 FROM ticket_requirement WHERE "eventId" = $2)
+      OR EXISTS (
+        SELECT 1
+        FROM account_ticket atk
+        JOIN ticket_requirement tr ON tr.ticket = atk.ticket
+        WHERE atk."accountId" = $1 AND tr."eventId" = $2
+      )
+    ) AS "hasTicket"
+    `,
+      [accountId, eventId]
+    );
+    return res.rows[0].hasTicket;
+  }
+);
