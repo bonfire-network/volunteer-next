@@ -137,9 +137,20 @@ describe('ShiftList', () => {
       shifts: mockShifts,
       userShifts: new Set(['shift1']),
       userQualifications: new Set(['qual1'])
+    },
+    // callout present
+    {
+      ...baseProps,
+      callout: 'CALLOUT'
     }
   ])('renders correctly with props %j', (props) => {
     render(<ShiftList {...props} />);
+
+    if (props.callout) {
+      expect(screen.getByText('CALLOUT')).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText('CALLOUT')).not.toBeInTheDocument();
+    }
 
     if (props.onSaveShift) {
       expect(screen.getByText('addShift')).toBeInTheDocument();
