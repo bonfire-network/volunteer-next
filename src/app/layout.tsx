@@ -18,7 +18,7 @@ import { getTranslations } from 'next-intl/server';
 import { getEventDateRangeDisplayText } from '@/utils/date';
 import { userToVolunteer } from '@/lib/volunteer';
 import { getPermissionsProfile } from '@/utils/permissions';
-import { isTicketingEnabled } from '@/lib/ticketing';
+import { isTicketingEnabled } from '@/lib/environment';
 import { userHasTicket } from '@/service/ticketing-service';
 import { InfoCircledIcon } from '@radix-ui/react-icons';
 

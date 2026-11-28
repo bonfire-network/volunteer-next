@@ -27,7 +27,7 @@ import {
   removeTicketRequirementsFromEvent
 } from '@/service/ticketing-service';
 import { ticketToString } from '@/utils/ticket';
-import { isTicketingEnabled } from '@/lib/ticketing';
+import { isTicketingEnabled } from '@/lib/environment';
 
 const PAGE_KEY = 'UpdateEventPage';
 

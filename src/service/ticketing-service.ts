@@ -5,7 +5,7 @@
  */
 
 import pool from '@/db';
-import { isTicketingEnabled } from '@/lib/ticketing';
+import { isTicketingEnabled } from '@/lib/environment';
 import { ticketFromString, ticketToString } from '@/utils/ticket';
 import { PoolClient } from 'pg';
 import { cache } from 'react';

@@ -1,8 +1,8 @@
 import { inTransaction } from '@/db';
 import metadata from '@/i18n/metadata';
 import { sendUserShiftEmail } from '@/lib/email';
+import { isTicketingEnabled } from '@/lib/environment';
 import { getDeleteShiftAction, getSaveShiftAction } from '@/lib/shifts';
-import { isTicketingEnabled } from '@/lib/ticketing';
 import {
   getQualificationsForEvent,
   getQualificationsForUser

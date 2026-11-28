@@ -16,7 +16,7 @@ import { uploadImageAction } from '@/lib/image';
 import { getTicketingContext } from '@/service/pretix-service';
 import { validateTicketStrings } from '@/validator/ticket-validator';
 import { addTicketRequirementsToEvent } from '@/service/ticketing-service';
-import { isTicketingEnabled } from '@/lib/ticketing';
+import { isTicketingEnabled } from '@/lib/environment';
 
 const PAGE_KEY = 'CreateEventPage';
 

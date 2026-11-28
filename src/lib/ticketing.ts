@@ -7,11 +7,7 @@
 import { inTransaction } from '@/db';
 import { getOrders, getOrganiser, getOrganisers } from '@/service/pretix-service';
 import { addTickets, removeTickets, saveTicketSyncHistory } from '@/service/ticketing-service';
-
-export const isTicketingEnabled = () => {
-  // For now, 'pretix' is the only implemented provider
-  return process.env.TICKETING_PROVIDER === 'pretix';
-};
+import { isTicketingEnabled } from './environment';
 
 /**
  * Fetches all purchased tickets from the ticketing provider

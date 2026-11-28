@@ -12,7 +12,8 @@ import { hasEventEnded, hasEventStarted } from '@/utils/date';
 import { unauthorized } from 'next/navigation';
 import { recordToEventFilters } from '@/utils/event-filters';
 import EventFilters from '@/ui/event-filters';
-import { isTicketingEnabled, syncTickets } from '@/lib/ticketing';
+import { syncTickets } from '@/lib/ticketing';
+import { isTicketingEnabled } from '@/lib/environment';
 import ActionButton from '@/ui/action-button';
 
 const PAGE_KEY = 'EventsManagementPage';
