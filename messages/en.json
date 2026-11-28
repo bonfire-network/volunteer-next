@@ -1,7 +1,4 @@
 {
-  "Layout": {
-    "needTicket": "You won't be able to sign up for shifts until you have a ticket to {eventName}"
-  },
   "EventsManagementPage": {
     "title": "Events Dashboard",
     "noEvents": "No events yet!",
@@ -60,7 +57,8 @@
     },
     "InfoTab": {},
     "ShiftsTab": {
-      "title": "Shifts"
+      "title": "Shifts",
+      "needTicket": "You won't be able to sign up for shifts until you have a ticket to {eventName}"
     },
     "VolunteersTab": {
       "title": "Volunteers",

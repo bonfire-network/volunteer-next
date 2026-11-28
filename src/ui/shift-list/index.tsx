@@ -6,8 +6,8 @@
 
 'use client';
 
-import { PlusIcon, Share2Icon } from '@radix-ui/react-icons';
-import { Button, Flex } from '@radix-ui/themes';
+import { InfoCircledIcon, PlusIcon, Share2Icon } from '@radix-ui/react-icons';
+import { Button, Callout, Flex } from '@radix-ui/themes';
 import DatedList from '../dated-list';
 import ShiftCard from '../shift-card';
 import ShiftDialog from '../shift-dialog';
@@ -31,6 +31,7 @@ interface Props {
   onDeleteShift?: (shiftId: ShiftId) => Promise<void>;
   onSignup?: (shiftId: ShiftId) => Promise<void>;
   onCancel?: (shiftId: ShiftId) => Promise<void>;
+  callout?: string;
 }
 
 export default function ShiftList({
@@ -46,7 +47,8 @@ export default function ShiftList({
   onCancel,
   userShifts,
   userQualifications,
-  editableShifts
+  editableShifts,
+  callout
 }: Props) {
   const t = useTranslations('ShiftList');
   const canEdit = Boolean(onSaveShift);
@@ -94,6 +96,14 @@ export default function ShiftList({
         </Flex>
       )}
       <Flex direction="column" gap="4">
+        {callout && (
+          <Callout.Root>
+            <Callout.Icon>
+              <InfoCircledIcon />
+            </Callout.Icon>
+            <Callout.Text>{callout}</Callout.Text>
+          </Callout.Root>
+        )}
         <ShiftFilters withFilters={['searchQuery']} />
         <DatedList
           items={shifts}

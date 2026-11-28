@@ -34,7 +34,8 @@ import {
   getPermissionsProfile
 } from '@/utils/permissions';
 import { recordToShiftFilters } from '@/utils/shift-filters';
-import { Flex, Heading } from '@radix-ui/themes';
+import { InfoCircledIcon } from '@radix-ui/react-icons';
+import { Callout, Flex, Heading } from '@radix-ui/themes';
 import { getTranslations } from 'next-intl/server';
 import { revalidatePath } from 'next/cache';
 import { notFound, unauthorized } from 'next/navigation';
@@ -213,6 +214,7 @@ export default async function TeamPage({ params, searchParams }: PageProps<`/tea
         editableShifts={editableShifts}
         onSignup={isTicketingEnabled() && !hasTicket ? undefined : onSignup}
         onCancel={onCancel}
+        callout={!hasTicket ? t('needTicket', { eventName: event!.name }) : undefined}
       />
     </Flex>
   );
