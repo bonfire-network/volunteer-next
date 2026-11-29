@@ -39,7 +39,6 @@ export const POST = async (
       case 'pretix.event.order.reactivated': {
         // This event might mean a ticket has been purchased or returned
         const order = await getOrder(body.organizer, body.event, body.code);
-        console.log('Syncing order', order);
         await syncTicketsForOrders([{ order, organiser: body.organizer }]);
         break;
       }
