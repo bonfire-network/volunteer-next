@@ -159,6 +159,7 @@ declare global {
   type TicketEvent = string;
   type TicketId = number;
   type TicketString = string;
+  type TicketOrderCode = string;
   type TicketSyncHistoryStatus = 'success' | 'timeout' | 'refused';
   interface Ticket {
     provider: TicketProvider;
@@ -167,7 +168,7 @@ declare global {
     id: TicketId;
   }
   interface OrderedTicket extends Ticket {
-    orderRef: string;
+    orderRef: TicketOrderCode;
   }
   interface TicketingEventContext {
     name: MultilingualString;

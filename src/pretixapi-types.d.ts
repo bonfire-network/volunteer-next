@@ -380,3 +380,11 @@ interface PretixItem {
   program_times?: PretixItemProgramTime[];
   meta_data: Record<string, unknown>;
 }
+
+interface PretixWebhookBody {
+  notification_id: number;
+  organizer: string;
+  event: string;
+  code: string;
+  action: string;
+}
