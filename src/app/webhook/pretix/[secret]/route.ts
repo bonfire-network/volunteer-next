@@ -27,7 +27,7 @@ export const POST = async (
   { params }: RouteContext<'/webhook/pretix/[secret]'>
 ): Promise<Response> => {
   try {
-    const { TICKETING_SECRET } = process.env;
+    const { TICKETING_SECRET, PRETIX_ORGANISER } = process.env;
     const { secret } = await params;
     if (!TICKETING_SECRET || !safeCompare(secret, TICKETING_SECRET)) {
       throw new Error('Invalid secret');
@@ -36,10 +36,13 @@ export const POST = async (
     switch (body.action) {
       case 'pretix.event.order.paid':
       case 'pretix.event.order.canceled':
-      case 'pretix.event.order.reactivated': {
+      case 'pretix.event.order.reactivated':
+      case 'pretix.event.order.changed': {
         // This event might mean a ticket has been purchased or returned
-        const order = await getOrder(body.organizer, body.event, body.code);
-        await syncTicketsForOrders([{ order, organiser: body.organizer }]);
+        if (!PRETIX_ORGANISER || body.organizer === PRETIX_ORGANISER) {
+          const order = await getOrder(body.organizer, body.event, body.code);
+          await syncTicketsForOrders([{ order, organiser: body.organizer }]);
+        }
         break;
       }
     }

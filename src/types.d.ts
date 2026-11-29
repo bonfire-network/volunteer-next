@@ -168,7 +168,7 @@ declare global {
     id: TicketId;
   }
   interface OrderedTicket extends Ticket {
-    orderRef: TicketOrderCode;
+    orderRef: string;
   }
   interface TicketingEventContext {
     name: MultilingualString;

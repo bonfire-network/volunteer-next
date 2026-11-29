@@ -34,7 +34,7 @@ export const syncTickets = async () => {
         )
       )
     ).flat();
-    return await syncTicketsForOrders(orders);
+    return await syncTicketsForOrders(orders, true);
   } catch (e) {
     console.error('Failed to sync tickets', e);
     // We could save the failure to the sync history table here.
@@ -43,12 +43,13 @@ export const syncTickets = async () => {
 };
 
 /**
- * Fetches the specified Orders from the ticketing provider and updates
- * the ticketing tables with the most recent data
- * @param orders Order+Organiser pairs to fetch
+ * Updates the ticketing tables from the provided Order information
+ * @param orders Order+Organiser pairs to generate tickets from
+ * @param recordHistory Whether to record this sync in the history table. Pass 'true' for full syncs.
  */
 export const syncTicketsForOrders = async (
-  orders: { order: PretixOrder; organiser: TicketOrganiser }[]
+  orders: { order: PretixOrder; organiser: TicketOrganiser }[],
+  recordHistory: boolean = false
 ) => {
   if (!isTicketingEnabled()) {
     return;
@@ -84,6 +85,8 @@ export const syncTicketsForOrders = async (
     if (canceledTickets.length > 0) {
       await removeShiftsForLostTickets(canceledTickets, authProvider, client);
     }
-    await saveTicketSyncHistory(ticketingProvider, 'success', client);
+    if (recordHistory) {
+      await saveTicketSyncHistory(ticketingProvider, 'success', client);
+    }
   });
 };

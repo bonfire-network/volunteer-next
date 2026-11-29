@@ -511,7 +511,7 @@ describe('syncTicketsForOrders', () => {
 
   describe('saving', () => {
     it('saves the tickets and the sync history in one transaction, with the same client', async () => {
-      await syncTicketsForOrders(forOrganiser('org-a', makeOrder()));
+      await syncTicketsForOrders(forOrganiser('org-a', makeOrder()), true);
 
       expect(mockInTransaction).toHaveBeenCalledTimes(1);
       expect(mockRemoveTickets.mock.calls[0][1]).toBe(client);
@@ -522,13 +522,13 @@ describe('syncTicketsForOrders', () => {
     });
 
     it('records a successful sync for the pretix provider', async () => {
-      await syncTicketsForOrders(forOrganiser('org-a', makeOrder()));
+      await syncTicketsForOrders(forOrganiser('org-a', makeOrder()), true);
 
       expect(mockSaveHistory).toHaveBeenCalledWith('pretix', 'success', client);
     });
 
     it('still records a successful sync when there are no orders', async () => {
-      await syncTicketsForOrders([]);
+      await syncTicketsForOrders([], true);
 
       expect(savedTickets()).toEqual([]);
       expect(mockSaveHistory).toHaveBeenCalledWith('pretix', 'success', client);
@@ -567,7 +567,8 @@ describe('syncTicketsForOrders', () => {
           'org-a',
           canceledOrder({ code: 'A', customer: 'cust-1' }),
           makeOrder({ code: 'P', customer: 'cust-2' })
-        )
+        ),
+        true
       );
 
       const callOrder = [
@@ -612,11 +613,4 @@ describe('syncTicketsForOrders', () => {
       await expect(syncTicketsForOrders(forOrganiser('org-a', makeOrder()))).rejects.toBe(error);
     });
   });
-});
-
-// --- syncTicketsForUser ------------------------------------------------------------
-
-describe('syncTicketsForUser', () => {
-  // Not implemented yet
-  it.todo('syncs the tickets of a single user');
 });
