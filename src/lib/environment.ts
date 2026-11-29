@@ -11,5 +11,7 @@
  */
 export const isTicketingEnabled = () => {
   // For now, 'pretix' is the only implemented provider
-  return process.env.TICKETING_PROVIDER === 'pretix';
+  // It needs Pretix to also be the OAuth provider, or we can't link accounts
+  // to tickets
+  return process.env.TICKETING_PROVIDER === 'pretix' && Boolean(process.env.OAUTH_PROVIDER_ID);
 };

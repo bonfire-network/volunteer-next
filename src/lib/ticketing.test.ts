@@ -3,12 +3,10 @@ import { getOrders, getOrganiser, getOrganisers } from '@/service/pretix-service
 import {
   addTickets,
   removeTickets,
-  getEventsRequiringTickets,
   saveTicketSyncHistory,
-  accountHasTicket
+  removeShiftsForLostTickets
 } from '@/service/ticketing-service';
 import { syncTickets } from './ticketing';
-import { removeAccountShiftsForEvent } from '@/service/shift-service';
 
 // --- Mocks -----------------------------------------------------------------
 
@@ -23,13 +21,8 @@ jest.mock('@/service/pretix-service', () => ({
 jest.mock('@/service/ticketing-service', () => ({
   addTickets: jest.fn(),
   removeTickets: jest.fn(),
-  getEventsRequiringTickets: jest.fn(),
   saveTicketSyncHistory: jest.fn(),
-  accountHasTicket: jest.fn()
-}));
-
-jest.mock('@/service/shift-service', () => ({
-  removeAccountShiftsForEvent: jest.fn()
+  removeShiftsForLostTickets: jest.fn()
 }));
 
 const mockInTransaction = inTransaction as unknown as jest.Mock;
@@ -38,14 +31,12 @@ const mockGetOrganiser = getOrganiser as unknown as jest.Mock;
 const mockGetOrganisers = getOrganisers as unknown as jest.Mock;
 const mockAddTickets = addTickets as unknown as jest.Mock;
 const mockRemoveTickets = removeTickets as unknown as jest.Mock;
-const mockGetEventsRequiringTickets = getEventsRequiringTickets as unknown as jest.Mock;
 const mockSaveHistory = saveTicketSyncHistory as unknown as jest.Mock;
-const mockAccountHasTicket = accountHasTicket as unknown as jest.Mock;
-const mockRemoveShifts = removeAccountShiftsForEvent as unknown as jest.Mock;
+const mockRemoveShiftsForLostTickets = removeShiftsForLostTickets as unknown as jest.Mock;
 
 // --- Environment ---------------------------------------------------------------
 
-const ENV_KEYS = ['TICKETING_PROVIDER', 'PRETIX_ORGANISER'] as const;
+const ENV_KEYS = ['TICKETING_PROVIDER', 'PRETIX_ORGANISER', 'OAUTH_PROVIDER_ID'] as const;
 const originalEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
 
 /** Sets an environment variable, or removes it. (Assigning undefined would store the string "undefined".) */
@@ -108,6 +99,7 @@ beforeEach(() => {
   jest.resetAllMocks();
   setEnv('TICKETING_PROVIDER', 'pretix');
   setEnv('PRETIX_ORGANISER', undefined);
+  setEnv('OAUTH_PROVIDER_ID', 'pretix-auth');
   jest.spyOn(console, 'error').mockImplementation(() => {});
 
   mockInTransaction.mockImplementation(async (callback: (client: unknown) => unknown) =>
@@ -117,7 +109,6 @@ beforeEach(() => {
   mockGetOrders.mockResolvedValue([]);
   mockAddTickets.mockResolvedValue(undefined);
   mockSaveHistory.mockResolvedValue(undefined);
-  mockGetEventsRequiringTickets.mockResolvedValue({});
 });
 
 afterAll(() => {
@@ -444,91 +435,27 @@ describe('syncTickets', () => {
 describe('syncTickets: removing the shifts of volunteers who lose a required ticket', () => {
   // What ticketToString returns for the fixtures below (item 11 and item 21)
   const FESTIVAL_TICKET = 'pretix/org-a/festival-2026/11';
-  const WORKSHOP_TICKET = 'pretix/org-a/workshop/21';
 
   const canceledOrder = (overrides: Record<string, unknown> = {}) =>
     makeOrder({ status: 'c', ...overrides });
 
-  /** The [accountId, eventId] pairs accountHasTicket was asked about, ignoring any extra arguments. */
-  const checkedPairs = () =>
-    mockAccountHasTicket.mock.calls.map(([accountId, eventId]) => [accountId, eventId]);
-
   beforeEach(() => {
     // By default one event requires the festival ticket, and the account has lost its access
-    mockGetEventsRequiringTickets.mockResolvedValue({ [FESTIVAL_TICKET]: ['event-1'] });
-    mockAccountHasTicket.mockResolvedValue(false);
-    mockRemoveShifts.mockResolvedValue(undefined);
-  });
-
-  describe('which tickets are looked up', () => {
-    it('asks which events require the canceled tickets, listing each distinct ticket once', async () => {
-      setupPretix({
-        'org-a': [
-          canceledOrder({ code: 'A', customer: 'cust-1' }),
-          canceledOrder({ code: 'B', customer: 'cust-2' }),
-          canceledOrder({
-            code: 'C',
-            customer: 'cust-1',
-            event: 'workshop',
-            positions: positions(21)
-          })
-        ]
-      });
-
-      await syncTickets();
-
-      expect(mockGetEventsRequiringTickets).toHaveBeenCalledTimes(1);
-      const [ticketStrings] = mockGetEventsRequiringTickets.mock.calls[0];
-      expect([...ticketStrings].sort()).toEqual([FESTIVAL_TICKET, WORKSHOP_TICKET].sort());
-    });
-
-    it('also asks about a ticket whose position was canceled inside a paid order', async () => {
-      setupPretix({
-        'org-a': [
-          makeOrder({
-            positions: [
-              { id: 1, item: 11, canceled: false },
-              { id: 2, item: 12, canceled: true }
-            ]
-          })
-        ]
-      });
-
-      await syncTickets();
-
-      expect(mockGetEventsRequiringTickets).toHaveBeenCalledWith(['pretix/org-a/festival-2026/12']);
-    });
+    mockRemoveShiftsForLostTickets.mockResolvedValue(undefined);
   });
 
   describe('which accounts lose their shifts', () => {
-    it('removes the account’s shifts for the event when it no longer has a ticket', async () => {
+    it('calls removeShiftsForLostTickets when there are canceled tickets', async () => {
       setupPretix({ 'org-a': [canceledOrder({ customer: 'cust-1' })] });
 
       await syncTickets();
 
-      expect(checkedPairs()).toEqual([['cust-1', 'event-1']]);
-      expect(mockRemoveShifts).toHaveBeenCalledTimes(1);
-      expect(mockRemoveShifts).toHaveBeenCalledWith('cust-1', 'event-1', client);
-    });
-
-    it('keeps the account’s shifts when another ticket still grants access', async () => {
-      mockAccountHasTicket.mockResolvedValue(true);
-      setupPretix({ 'org-a': [canceledOrder({ customer: 'cust-1' })] });
-
-      await syncTickets();
-
-      expect(checkedPairs()).toEqual([['cust-1', 'event-1']]);
-      expect(mockRemoveShifts).not.toHaveBeenCalled();
-    });
-
-    it('does not check anything when no event requires the canceled ticket', async () => {
-      mockGetEventsRequiringTickets.mockResolvedValue({});
-      setupPretix({ 'org-a': [canceledOrder({ customer: 'cust-1' })] });
-
-      await syncTickets();
-
-      expect(mockAccountHasTicket).not.toHaveBeenCalled();
-      expect(mockRemoveShifts).not.toHaveBeenCalled();
+      expect(mockRemoveShiftsForLostTickets).toHaveBeenCalledTimes(1);
+      expect(mockRemoveShiftsForLostTickets).toHaveBeenCalledWith(
+        [['cust-1', makeTicket('org-a', 'festival-2026', 11, 'ABC12')]],
+        'pretix-auth',
+        client
+      );
     });
 
     it('does not check anything when there are no canceled tickets', async () => {
@@ -536,69 +463,7 @@ describe('syncTickets: removing the shifts of volunteers who lose a required tic
 
       await syncTickets();
 
-      expect(mockAccountHasTicket).not.toHaveBeenCalled();
-      expect(mockRemoveShifts).not.toHaveBeenCalled();
-    });
-
-    it('checks every event that requires the canceled ticket, removing shifts only where access is lost', async () => {
-      mockGetEventsRequiringTickets.mockResolvedValue({
-        [FESTIVAL_TICKET]: ['event-1', 'event-2']
-      });
-      // Another ticket still grants access to event-2
-      mockAccountHasTicket.mockImplementation(
-        async (_accountId: string, eventId: string) => eventId === 'event-2'
-      );
-      setupPretix({ 'org-a': [canceledOrder({ customer: 'cust-1' })] });
-
-      await syncTickets();
-
-      expect(checkedPairs().sort()).toEqual([
-        ['cust-1', 'event-1'],
-        ['cust-1', 'event-2']
-      ]);
-      expect(mockRemoveShifts).toHaveBeenCalledTimes(1);
-      expect(mockRemoveShifts).toHaveBeenCalledWith('cust-1', 'event-1', client);
-    });
-
-    it('checks each account separately', async () => {
-      setupPretix({
-        'org-a': [
-          canceledOrder({ code: 'A', customer: 'cust-1' }),
-          canceledOrder({ code: 'B', customer: 'cust-2' })
-        ]
-      });
-
-      await syncTickets();
-
-      expect(checkedPairs().sort()).toEqual([
-        ['cust-1', 'event-1'],
-        ['cust-2', 'event-1']
-      ]);
-      expect(mockRemoveShifts).toHaveBeenCalledTimes(2);
-    });
-
-    it('checks each account and event once, however many canceled tickets point to them', async () => {
-      mockGetEventsRequiringTickets.mockResolvedValue({
-        [FESTIVAL_TICKET]: ['event-1'],
-        [WORKSHOP_TICKET]: ['event-1']
-      });
-      setupPretix({
-        'org-a': [
-          canceledOrder({ code: 'A', customer: 'cust-1' }),
-          canceledOrder({ code: 'B', customer: 'cust-1' }),
-          canceledOrder({
-            code: 'C',
-            customer: 'cust-1',
-            event: 'workshop',
-            positions: positions(21)
-          })
-        ]
-      });
-
-      await syncTickets();
-
-      expect(checkedPairs()).toEqual([['cust-1', 'event-1']]);
-      expect(mockRemoveShifts).toHaveBeenCalledTimes(1);
+      expect(mockRemoveShiftsForLostTickets).not.toHaveBeenCalled();
     });
   });
 
@@ -616,8 +481,7 @@ describe('syncTickets: removing the shifts of volunteers who lose a required tic
       const callOrder = [
         mockRemoveTickets,
         mockAddTickets,
-        mockAccountHasTicket,
-        mockRemoveShifts,
+        mockRemoveShiftsForLostTickets,
         mockSaveHistory
       ].map((mock) => mock.mock.invocationCallOrder[0]);
       expect(callOrder.every((n) => typeof n === 'number')).toBe(true);
@@ -625,46 +489,15 @@ describe('syncTickets: removing the shifts of volunteers who lose a required tic
       expect(mockInTransaction).toHaveBeenCalledTimes(1);
     });
 
-    it('does not record a success when a ticket check fails', async () => {
-      const error = new Error('check failed');
-      mockAccountHasTicket.mockRejectedValue(error);
-      setupPretix({ 'org-a': [canceledOrder({ customer: 'cust-1' })] });
-
-      await expect(syncTickets()).resolves.toBeUndefined();
-
-      expect(console.error).toHaveBeenCalledWith('Failed to sync tickets', error);
-      expect(mockSaveHistory).not.toHaveBeenCalled();
-    });
-
     it('does not record a success when removing the shifts fails', async () => {
       const error = new Error('delete failed');
-      mockRemoveShifts.mockRejectedValue(error);
+      mockRemoveShiftsForLostTickets.mockRejectedValue(error);
       setupPretix({ 'org-a': [canceledOrder({ customer: 'cust-1' })] });
 
       await expect(syncTickets()).resolves.toBeUndefined();
 
       expect(console.error).toHaveBeenCalledWith('Failed to sync tickets', error);
       expect(mockSaveHistory).not.toHaveBeenCalled();
-    });
-
-    // Expected behaviour, which syncTickets doesn't have yet: accountHasTicket queries the
-    // pool, not the transaction's client. The ticket removals above it are not committed
-    // yet, so other connections can't see them: the check still finds the canceled ticket,
-    // reports that the account has access, and no shifts are removed. It also can't see
-    // tickets added earlier in the same sync. This test is expected to FAIL until
-    // accountHasTicket takes the client and the sync passes it in.
-    describe('(expected to fail until the check runs on the transaction’s client)', () => {
-      it('sees the ticket removals made earlier in the same transaction', async () => {
-        // Only a query on the transaction's own connection can see removals that aren't committed
-        mockAccountHasTicket.mockImplementation(
-          async (_accountId: string, _eventId: string, db?: unknown) => db !== client
-        );
-        setupPretix({ 'org-a': [canceledOrder({ customer: 'cust-1' })] });
-
-        await syncTickets();
-
-        expect(mockRemoveShifts).toHaveBeenCalledWith('cust-1', 'event-1', client);
-      });
     });
   });
 });

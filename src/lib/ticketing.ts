@@ -6,17 +6,13 @@
 
 import { inTransaction } from '@/db';
 import { getOrders, getOrganiser, getOrganisers } from '@/service/pretix-service';
-import { removeAccountShiftsForEvent } from '@/service/shift-service';
 import {
-  accountHasTicket,
   addTickets,
-  getEventsRequiringTickets,
+  removeShiftsForLostTickets,
   removeTickets,
   saveTicketSyncHistory
 } from '@/service/ticketing-service';
 import { isTicketingEnabled } from './environment';
-import { deduplicateBy } from '@/utils/list';
-import { ticketToString } from '@/utils/ticket';
 
 /**
  * Fetches all purchased tickets from the ticketing provider
@@ -26,7 +22,8 @@ export const syncTickets = async () => {
   if (!isTicketingEnabled()) {
     return;
   }
-  const provider = process.env.TICKETING_PROVIDER as TicketProvider;
+  const ticketingProvider = process.env.TICKETING_PROVIDER as TicketProvider;
+  const authProvider = process.env.OAUTH_PROVIDER_ID!;
   const systemOrganiser = process.env.PRETIX_ORGANISER;
   try {
     const organisersData = systemOrganiser
@@ -63,39 +60,13 @@ export const syncTickets = async () => {
       }
     }
 
-    const uniqueCanceledTickets = deduplicateBy(
-      canceledTickets.map<Ticket>(([, ticket]) => ticket),
-      ticketToString
-    );
-    const eventsRequiring = await getEventsRequiringTickets(
-      uniqueCanceledTickets.map(ticketToString)
-    );
-    const accountsToCheck = deduplicateBy(
-      canceledTickets.flatMap(([accountId, ticket]) =>
-        (eventsRequiring[ticketToString(ticket)] ?? []).map<[AccountId, EventId]>((eventId) => [
-          accountId,
-          eventId
-        ])
-      ),
-      ([accountId, eventId]) => `${accountId}/${eventId}`
-    );
-
     await inTransaction(async (client) => {
       await removeTickets(canceledTickets, client);
       await addTickets(paidTickets, client);
-      // This isn't the most performant way to do this, but fine for now
-      // TODO: Replace all this mess with a single DB query to delete all
-      // unticketed shifts in one fell swoop
-      await Promise.all(
-        accountsToCheck.map(async ([accountId, eventId]) => {
-          // Check `hasTicket` in case other tickets still grant access
-          const hasTicket = await accountHasTicket(accountId, eventId, client);
-          if (!hasTicket) {
-            await removeAccountShiftsForEvent(accountId, eventId, client);
-          }
-        })
-      );
-      await saveTicketSyncHistory(provider, 'success', client);
+      if (canceledTickets.length > 0) {
+        await removeShiftsForLostTickets(canceledTickets, authProvider, client);
+      }
+      await saveTicketSyncHistory(ticketingProvider, 'success', client);
     });
   } catch (e) {
     console.error('Failed to sync tickets', e);

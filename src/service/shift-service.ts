@@ -459,36 +459,6 @@ export const removeVolunteerFromShift = async (
 };
 
 /**
- * Removes all event shifts for a specific volunteer
- * @param accountId - The AccountId to remove shifts for
- * @param eventId - The ID of the event to remove shifts from
- * @param client - Optional database client for transaction support
- */
-export const removeAccountShiftsForEvent = async (
-  accountId: AccountId,
-  eventId: EventId,
-  client?: PoolClient
-): Promise<void> => {
-  console.log(`Removing all shifts for account ${accountId} at event ${eventId}`);
-  const db = client || pool;
-  await db.query(
-    `
-    DELETE FROM shift_volunteer
-    WHERE user_id IN (
-      SELECT "userId" FROM account WHERE "accountId" = $1
-    )
-    AND shift_id IN (
-      SELECT s.id
-      FROM shift s
-      JOIN team t ON t.id = s."teamId"
-      WHERE t."eventId" = $2
-    );
-    `,
-    [accountId, eventId]
-  );
-};
-
-/**
  * Fetches a list of shifts that a given volunteer is signed up for.
  * @param eventId - The ID of the event to fetch shifts for.
  * @param volunteerId - The ID of the volunteer to fetch shifts for.
