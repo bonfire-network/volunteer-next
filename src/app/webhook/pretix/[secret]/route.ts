@@ -33,11 +33,11 @@ export const POST = async (
       throw new Error('Invalid secret');
     }
     const body: PretixWebhookBody = await request.json();
-    switch (body.action) {
-      case 'pretix.event.order.paid':
-      case 'pretix.event.order.canceled':
-      case 'pretix.event.order.reactivated':
-      case 'pretix.event.order.changed': {
+    switch (true) {
+      case body.action === 'pretix.event.order.paid':
+      case body.action === 'pretix.event.order.canceled':
+      case body.action === 'pretix.event.order.reactivated':
+      case body.action.startsWith('pretix.event.order.changed.'): {
         // This event might mean a ticket has been purchased or returned
         if (!PRETIX_ORGANISER || body.organizer === PRETIX_ORGANISER) {
           const order = await getOrder(body.organizer, body.event, body.code);

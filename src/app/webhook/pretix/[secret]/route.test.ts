@@ -216,16 +216,6 @@ describe('POST (pretix webhook)', () => {
       expect(mockGetOrder).not.toHaveBeenCalled();
       expect(mockSync).not.toHaveBeenCalled();
     });
-
-    it('acknowledges a payload with no action at all', async () => {
-      const withoutAction: Record<string, unknown> = webhook();
-      delete withoutAction.action;
-
-      const response = await post(withoutAction);
-
-      expect(response.status).toBe(200);
-      expect(mockSync).not.toHaveBeenCalled();
-    });
   });
 
   describe('bad requests', () => {
@@ -251,6 +241,16 @@ describe('POST (pretix webhook)', () => {
 
     it('responds 400 when the JSON body is null', async () => {
       const response = await post('null');
+
+      expect(response.status).toBe(400);
+      expect(mockSync).not.toHaveBeenCalled();
+    });
+
+    it('responds 400 when the action is missing', async () => {
+      const withoutAction: Record<string, unknown> = webhook();
+      delete withoutAction.action;
+
+      const response = await post(withoutAction);
 
       expect(response.status).toBe(400);
       expect(mockSync).not.toHaveBeenCalled();
