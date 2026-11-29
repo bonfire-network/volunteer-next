@@ -19,6 +19,7 @@ const mockGetOrder = getOrder as unknown as jest.Mock;
 
 const SECRET = 'correct-horse-battery';
 const originalSecret = process.env.TICKETING_SECRET;
+const originalOrganiser = process.env.PRETIX_ORGANISER;
 
 /** Sets TICKETING_SECRET, or removes it. (Assigning undefined would store the string "undefined".) */
 const setSecret = (value?: string) => {
@@ -26,6 +27,15 @@ const setSecret = (value?: string) => {
     delete process.env.TICKETING_SECRET;
   } else {
     process.env.TICKETING_SECRET = value;
+  }
+};
+
+/** Sets PRETIX_ORGANISER, or removes it. (Assigning undefined would store the string "undefined".) */
+const setOrganiser = (value?: string) => {
+  if (value === undefined) {
+    delete process.env.PRETIX_ORGANISER;
+  } else {
+    process.env.PRETIX_ORGANISER = value;
   }
 };
 
@@ -62,6 +72,7 @@ beforeEach(() => {
   jest.resetAllMocks();
   jest.spyOn(console, 'log').mockImplementation(() => {});
   setSecret(SECRET);
+  setOrganiser(originalOrganiser);
   mockGetOrder.mockResolvedValue(ORDER);
   mockSync.mockResolvedValue(undefined);
 });
@@ -180,6 +191,14 @@ describe('POST (pretix webhook)', () => {
     expect(mockGetOrder.mock.invocationCallOrder[0]).toBeLessThan(
       mockSync.mock.invocationCallOrder[0]
     );
+  });
+
+  it('does nothing for orders unrelated to the PRETIX_ORGANISER', async () => {
+    setOrganiser('different-org');
+    const response = await post(webhook());
+
+    expect(response.status).toBe(200);
+    expect(mockSync).not.toHaveBeenCalled();
   });
 
   describe('actions that do not concern tickets', () => {
