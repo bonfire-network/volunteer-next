@@ -6,7 +6,12 @@
 
 import { inTransaction } from '@/db';
 import { getOrders, getOrganiser, getOrganisers } from '@/service/pretix-service';
-import { addTickets, removeTickets, saveTicketSyncHistory } from '@/service/ticketing-service';
+import {
+  addTickets,
+  removeShiftsForLostTickets,
+  removeTickets,
+  saveTicketSyncHistory
+} from '@/service/ticketing-service';
 import { isTicketingEnabled } from './environment';
 
 /**
@@ -17,7 +22,8 @@ export const syncTickets = async () => {
   if (!isTicketingEnabled()) {
     return;
   }
-  const provider = process.env.TICKETING_PROVIDER as TicketProvider;
+  const ticketingProvider = process.env.TICKETING_PROVIDER as TicketProvider;
+  const authProvider = process.env.OAUTH_PROVIDER_ID!;
   const systemOrganiser = process.env.PRETIX_ORGANISER;
   try {
     const organisersData = systemOrganiser
@@ -31,39 +37,36 @@ export const syncTickets = async () => {
       )
     ).flat();
 
-    const accountTickets = orders.reduce<{
-      paid: Record<AccountId, OrderedTicket[]>;
-      canceled: Record<AccountId, OrderedTicket[]>;
-    }>(
-      (map, { organiser, order }) => {
-        const status =
-          order.status === 'p' ? 'paid' : order.status === 'c' ? 'canceled' : undefined;
-        if (!order.customer || !status) {
-          return map;
-        }
-        for (const position of order.positions) {
-          const positionStatus = status === 'canceled' || position.canceled ? 'canceled' : 'paid';
-          if (!map[positionStatus][order.customer]) {
-            map[positionStatus][order.customer] = [];
-          }
-          map[positionStatus][order.customer].push({
-            provider: 'pretix',
-            organiser,
-            event: order.event,
-            id: position.item,
-            orderRef: `${organiser}/${order.event}/${order.code}`
-          });
-        }
-        return map;
-      },
-      { paid: {}, canceled: {} }
-    );
+    const paidTickets: [AccountId, OrderedTicket][] = [];
+    const canceledTickets: [AccountId, OrderedTicket][] = [];
+    for (const { order, organiser } of orders) {
+      const status = order.status === 'p' ? 'paid' : order.status === 'c' ? 'canceled' : undefined;
+      if (!order.customer || !status) {
+        continue;
+      }
+      for (const position of order.positions) {
+        const ticket: OrderedTicket = {
+          provider: 'pretix',
+          organiser,
+          event: order.event,
+          id: position.item,
+          orderRef: `${organiser}/${order.event}/${order.code}`
+        };
+        const positionStatus = status === 'canceled' || position.canceled ? 'canceled' : 'paid';
+        (positionStatus === 'canceled' ? canceledTickets : paidTickets).push([
+          order.customer,
+          ticket
+        ]);
+      }
+    }
 
     await inTransaction(async (client) => {
-      await removeTickets(accountTickets.canceled, client);
-      await addTickets(accountTickets.paid, client);
-      // TODO: Cancel volunteer shifts for any refunded tickets
-      await saveTicketSyncHistory(provider, 'success', client);
+      await removeTickets(canceledTickets, client);
+      await addTickets(paidTickets, client);
+      if (canceledTickets.length > 0) {
+        await removeShiftsForLostTickets(canceledTickets, authProvider, client);
+      }
+      await saveTicketSyncHistory(ticketingProvider, 'success', client);
     });
   } catch (e) {
     console.error('Failed to sync tickets', e);

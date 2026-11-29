@@ -2,7 +2,7 @@ import { isTicketingEnabled } from './environment';
 
 // --- Environment ---------------------------------------------------------------
 
-const ENV_KEYS = ['TICKETING_PROVIDER'] as const;
+const ENV_KEYS = ['TICKETING_PROVIDER', 'OAUTH_PROVIDER_ID'] as const;
 const originalEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
 
 /** Sets an environment variable, or removes it. (Assigning undefined would store the string "undefined".) */
@@ -23,12 +23,17 @@ afterAll(() => {
 
 describe('isTicketingEnabled', () => {
   it.each([
-    { provider: undefined, enabled: false },
-    { provider: '', enabled: false },
-    { provider: 'eventbrite', enabled: false },
-    { provider: 'pretix', enabled: true }
-  ])('returns $enabled when TICKETING_PROVIDER is $provider', ({ provider, enabled }) => {
-    setEnv('TICKETING_PROVIDER', provider);
-    expect(isTicketingEnabled()).toBe(enabled);
-  });
+    { provider: undefined, auth: 'auth', enabled: false },
+    { provider: '', auth: 'auth', enabled: false },
+    { provider: 'eventbrite', auth: 'auth', enabled: false },
+    { provider: 'pretix', auth: 'auth', enabled: true },
+    { provider: 'pretix', auth: undefined, enabled: false }
+  ])(
+    'returns $enabled when TICKETING_PROVIDER is $provider and OAUTH_PROVIDER_ID is $auth',
+    ({ provider, auth, enabled }) => {
+      setEnv('TICKETING_PROVIDER', provider);
+      setEnv('OAUTH_PROVIDER_ID', auth);
+      expect(isTicketingEnabled()).toBe(enabled);
+    }
+  );
 });

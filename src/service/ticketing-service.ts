@@ -68,7 +68,7 @@ export const addTicketRequirementsToEvent = async (
 /**
  * Removes ticket requirements from an event
  * @param event The eventId for which to remove ticket requirements
- * @param toAdd List of TicketStrings to remove from the event
+ * @param toRemove List of TicketStrings to remove from the event
  * @param client Optional PoolClient for transactions
  * @returns Promise<void>
  */
@@ -91,28 +91,26 @@ export const removeTicketRequirementsFromEvent = async (
   );
 };
 
-const getAccountTicketParams = (accountTickets: Record<AccountId, OrderedTicket[]>) => {
+const getAccountTicketParams = (accountTickets: [AccountId, OrderedTicket][]) => {
   const accountIdsParam: AccountId[] = [];
   const ticketsParam: TicketString[] = [];
   const orderRefsParam: string[] = [];
-  for (const [accountId, tickets] of Object.entries(accountTickets)) {
-    for (const ticket of tickets) {
-      accountIdsParam.push(accountId);
-      ticketsParam.push(ticketToString(ticket));
-      orderRefsParam.push(ticket.orderRef);
-    }
+  for (const [accountId, ticket] of accountTickets) {
+    accountIdsParam.push(accountId);
+    ticketsParam.push(ticketToString(ticket));
+    orderRefsParam.push(ticket.orderRef);
   }
   return { accountIdsParam, ticketsParam, orderRefsParam };
 };
 
 /**
  * Saves tickets to the database, by accountId
- * @param accountTickets Tickets to add, by AccountId
+ * @param accountTickets list of Account+Ticket pairs to add
  * @param client Optional PoolClient for transactions
  * @returns Promise<void>
  */
 export const addTickets = async (
-  accountTickets: Record<AccountId, OrderedTicket[]>,
+  accountTickets: [AccountId, OrderedTicket][],
   client?: PoolClient
 ) => {
   if (!isTicketingEnabled()) {
@@ -137,12 +135,12 @@ export const addTickets = async (
 
 /**
  * Removes tickets from the database, by accountId
- * @param accountTickets Tickets to remove, by AccountId
+ * @param accountTickets list of Account+Ticket pairs to remove
  * @param client Optional PoolClient for transactions
  * @returns Promise<void>
  */
 export const removeTickets = async (
-  accountTickets: Record<AccountId, OrderedTicket[]>,
+  accountTickets: [AccountId, OrderedTicket][],
   client?: PoolClient
 ) => {
   if (!isTicketingEnabled()) {
@@ -238,3 +236,53 @@ export const userHasTicket = cache(async (userId: UserId, eventId: EventId): Pro
   );
   return res.rows[0].hasTicket;
 });
+
+/**
+ * Removes the shift signups of volunteers who have just lost a ticket that an event requires,
+ * and no longer hold any other ticket that meets the event's requirements.
+ * @param canceled Account+Ticket pairs that were just canceled
+ * @param accountProvider The auth provider id that the accounts belong to (e.g. 'pretix')
+ * @param client Optional PoolClient for transactions
+ * @returns The signups that were removed, for logging or notifying the volunteers
+ */
+export const removeShiftsForLostTickets = async (
+  canceled: [AccountId, OrderedTicket][],
+  accountProvider: string,
+  client?: PoolClient
+): Promise<{ userId: UserId; shiftId: ShiftId; eventId: EventId }[]> => {
+  if (!isTicketingEnabled() || canceled.length === 0) {
+    return [];
+  }
+  const db = client || pool;
+  const { accountIdsParam, ticketsParam } = getAccountTicketParams(canceled);
+  const res = await db.query(
+    `
+    WITH canceled AS (
+      SELECT DISTINCT c."accountId", c.ticket
+      FROM unnest($1::text[], $2::text[]) AS c("accountId", ticket)
+    ),
+    affected AS (
+      SELECT DISTINCT acc."userId", tr."eventId"
+      FROM canceled c
+      JOIN account acc ON acc."accountId" = c."accountId" AND acc."providerId" = $3
+      JOIN ticket_requirement tr ON tr.ticket = c.ticket
+    )
+    DELETE FROM shift_volunteer sv
+    USING affected a, shift s, team t
+    WHERE sv.user_id = a."userId"
+      AND s.id = sv.shift_id
+      AND t.id = s."teamId"
+      AND t."eventId" = a."eventId"
+      AND NOT EXISTS (
+        SELECT 1
+        FROM account acc2
+        JOIN account_ticket atk ON atk."accountId" = acc2."accountId"
+        JOIN ticket_requirement tr2 ON tr2.ticket = atk.ticket
+        WHERE acc2."userId" = a."userId" AND tr2."eventId" = a."eventId"
+      )
+    RETURNING sv.user_id AS "userId", sv.shift_id AS "shiftId", a."eventId"
+    `,
+    [accountIdsParam, ticketsParam, accountProvider]
+  );
+  return res.rows;
+};

@@ -9,7 +9,8 @@ import {
   saveTicketSyncHistory,
   getTicketsForUser,
   removeTickets,
-  userHasTicket
+  userHasTicket,
+  removeShiftsForLostTickets
 } from './ticketing-service';
 
 // --- Mocks -----------------------------------------------------------------
@@ -51,12 +52,21 @@ const setProvider = (value?: string) => {
     process.env.TICKETING_PROVIDER = value;
   }
 };
+const setAuthProvider = (value?: string) => {
+  if (value === undefined) {
+    delete process.env.OAUTH_PROVIDER_ID;
+  } else {
+    process.env.OAUTH_PROVIDER_ID = value;
+  }
+};
 
 const originalProvider = process.env.TICKETING_PROVIDER;
+const originalAuthProvider = process.env.OAUTH_PROVIDER_ID;
 
 beforeEach(() => {
   jest.resetAllMocks();
   setProvider('pretix');
+  setAuthProvider('pretix-auth');
   mockQuery.mockResolvedValue({ rows: [] });
   // Parses "provider:organiser:event:id", the format used by these tests
   mockTicketFromString.mockImplementation((value: string): Ticket => {
@@ -72,6 +82,7 @@ beforeEach(() => {
 
 afterAll(() => {
   setProvider(originalProvider);
+  setAuthProvider(originalAuthProvider);
 });
 
 // --- getTicketRequirementsForEvent ------------------------------------------
@@ -254,24 +265,27 @@ const MEETUP_ORDER = 'org-b/meetup/ABC12';
 describe('addTickets', () => {
   it.each([[undefined], ['']])('does nothing when TICKETING_PROVIDER is %p', async (value) => {
     setProvider(value);
-    await addTickets({ 'acc-1': [volunteer] });
+    await addTickets([['acc-1', volunteer]]);
     expect(mockQuery).not.toHaveBeenCalled();
   });
 
   it('does nothing when there are no accounts', async () => {
-    await addTickets({});
+    await addTickets([]);
     expect(mockQuery).not.toHaveBeenCalled();
   });
 
   it('inserts a single ticket for an account', async () => {
-    await addTickets({ 'acc-1': [volunteer] });
+    await addTickets([['acc-1', volunteer]]);
     const { sql, params } = lastQuery();
     expect(sql).toContain('INSERT INTO account_ticket ("accountId", "ticket", "orderRef")');
     expect(params).toEqual([['acc-1'], [VOLUNTEER], [VOLUNTEER_ORDER]]);
   });
 
   it('inserts several tickets for one account in a single statement', async () => {
-    await addTickets({ 'acc-1': [volunteer, dayPass] });
+    await addTickets([
+      ['acc-1', volunteer],
+      ['acc-1', dayPass]
+    ]);
     const { sql, params } = lastQuery();
     expect(mockQuery).toHaveBeenCalledTimes(1);
     expect(params).toEqual([
@@ -282,7 +296,11 @@ describe('addTickets', () => {
   });
 
   it('inserts tickets for several accounts in a single statement, keeping each ticket with its own account', async () => {
-    await addTickets({ 'acc-1': [volunteer, dayPass], 'acc-2': [meetup] });
+    await addTickets([
+      ['acc-1', volunteer],
+      ['acc-1', dayPass],
+      ['acc-2', meetup]
+    ]);
     const { sql, params } = lastQuery();
     expect(mockQuery).toHaveBeenCalledTimes(1);
     expect(params).toEqual([
@@ -293,7 +311,11 @@ describe('addTickets', () => {
   });
 
   it('serialises every ticket with ticketToString', async () => {
-    await addTickets({ 'acc-1': [volunteer, dayPass], 'acc-2': [meetup] });
+    await addTickets([
+      ['acc-1', volunteer],
+      ['acc-1', dayPass],
+      ['acc-2', meetup]
+    ]);
     expect(mockTicketToString).toHaveBeenCalledTimes(3);
     expect(mockTicketToString).toHaveBeenCalledWith(volunteer);
     expect(mockTicketToString).toHaveBeenCalledWith(dayPass);
@@ -301,24 +323,18 @@ describe('addTickets', () => {
   });
 
   it('ignores tickets that are already saved for the account', async () => {
-    await addTickets({ 'acc-1': [volunteer] });
+    await addTickets([['acc-1', volunteer]]);
     expect(lastQuery().sql).toContain('ON CONFLICT DO NOTHING');
   });
 
-  it('skips accounts that have no tickets, and still saves the others', async () => {
-    await addTickets({ 'acc-1': [], 'acc-2': [meetup] });
-    const { sql, params } = lastQuery();
-    expect(params).toEqual([['acc-2'], [MEETUP], [MEETUP_ORDER]]);
-  });
-
   it('uses the pool when no client is given', async () => {
-    await addTickets({ 'acc-1': [volunteer] });
+    await addTickets([['acc-1', volunteer]]);
     expect(mockQuery).toHaveBeenCalledTimes(1);
   });
 
   it('uses the provided client instead of the pool', async () => {
     const { client, query } = makeClient();
-    await addTickets({ 'acc-1': [volunteer] }, client);
+    await addTickets([['acc-1', volunteer]], client);
     expect(query).toHaveBeenCalledTimes(1);
     expect(lastQuery(query).params).toEqual([['acc-1'], [VOLUNTEER], [VOLUNTEER_ORDER]]);
     expect(mockQuery).not.toHaveBeenCalled();
@@ -326,14 +342,7 @@ describe('addTickets', () => {
 
   it('propagates database errors', async () => {
     mockQuery.mockRejectedValueOnce(new Error('insert failed'));
-    await expect(addTickets({ 'acc-1': [volunteer] })).rejects.toThrow('insert failed');
-  });
-
-  describe('when every account has an empty ticket list', () => {
-    it('does not run a query', async () => {
-      await addTickets({ 'acc-1': [], 'acc-2': [] });
-      expect(mockQuery).not.toHaveBeenCalled();
-    });
+    await expect(addTickets([['acc-1', volunteer]])).rejects.toThrow('insert failed');
   });
 });
 
@@ -342,24 +351,27 @@ describe('addTickets', () => {
 describe('removeTickets', () => {
   it.each([[undefined], ['']])('does nothing when TICKETING_PROVIDER is %p', async (value) => {
     setProvider(value);
-    await removeTickets({ 'acc-1': [volunteer] });
+    await removeTickets([['acc-1', volunteer]]);
     expect(mockQuery).not.toHaveBeenCalled();
   });
 
   it('does nothing when there are no accounts', async () => {
-    await removeTickets({});
+    await removeTickets([]);
     expect(mockQuery).not.toHaveBeenCalled();
   });
 
   it('removes a single ticket from an account', async () => {
-    await removeTickets({ 'acc-1': [volunteer] });
+    await removeTickets([['acc-1', volunteer]]);
     const { sql, params } = lastQuery();
     expect(sql).toContain('DELETE FROM account_ticket');
     expect(params).toEqual([['acc-1'], [VOLUNTEER], [VOLUNTEER_ORDER]]);
   });
 
   it('removes several tickets from one account in a single statement', async () => {
-    await removeTickets({ 'acc-1': [volunteer, dayPass] });
+    await removeTickets([
+      ['acc-1', volunteer],
+      ['acc-1', dayPass]
+    ]);
     const { params } = lastQuery();
     expect(mockQuery).toHaveBeenCalledTimes(1);
     expect(params).toEqual([
@@ -370,7 +382,11 @@ describe('removeTickets', () => {
   });
 
   it('removes tickets from several accounts in a single statement', async () => {
-    await removeTickets({ 'acc-1': [volunteer, dayPass], 'acc-2': [meetup] });
+    await removeTickets([
+      ['acc-1', volunteer],
+      ['acc-1', dayPass],
+      ['acc-2', meetup]
+    ]);
     const { params } = lastQuery();
     expect(mockQuery).toHaveBeenCalledTimes(1);
     expect(params).toEqual([
@@ -381,27 +397,25 @@ describe('removeTickets', () => {
   });
 
   it('serialises every ticket with ticketToString', async () => {
-    await removeTickets({ 'acc-1': [volunteer, dayPass], 'acc-2': [meetup] });
+    await removeTickets([
+      ['acc-1', volunteer],
+      ['acc-1', dayPass],
+      ['acc-2', meetup]
+    ]);
     expect(mockTicketToString).toHaveBeenCalledTimes(3);
     expect(mockTicketToString).toHaveBeenCalledWith(volunteer);
     expect(mockTicketToString).toHaveBeenCalledWith(dayPass);
     expect(mockTicketToString).toHaveBeenCalledWith(meetup);
   });
 
-  it('skips accounts that have no removals, and still remove the others', async () => {
-    await removeTickets({ 'acc-1': [], 'acc-2': [meetup] });
-    const { params } = lastQuery();
-    expect(params).toEqual([['acc-2'], [MEETUP], [MEETUP_ORDER]]);
-  });
-
   it('uses the pool when no client is given', async () => {
-    await removeTickets({ 'acc-1': [volunteer] });
+    await removeTickets([['acc-1', volunteer]]);
     expect(mockQuery).toHaveBeenCalledTimes(1);
   });
 
   it('uses the provided client instead of the pool', async () => {
     const { client, query } = makeClient();
-    await removeTickets({ 'acc-1': [volunteer] }, client);
+    await removeTickets([['acc-1', volunteer]], client);
     expect(query).toHaveBeenCalledTimes(1);
     expect(lastQuery(query).params).toEqual([['acc-1'], [VOLUNTEER], [VOLUNTEER_ORDER]]);
     expect(mockQuery).not.toHaveBeenCalled();
@@ -409,14 +423,7 @@ describe('removeTickets', () => {
 
   it('propagates database errors', async () => {
     mockQuery.mockRejectedValueOnce(new Error('remove failed'));
-    await expect(removeTickets({ 'acc-1': [volunteer] })).rejects.toThrow('remove failed');
-  });
-
-  describe('when every account has an empty ticket list', () => {
-    it('does not run a query', async () => {
-      await removeTickets({ 'acc-1': [], 'acc-2': [] });
-      expect(mockQuery).not.toHaveBeenCalled();
-    });
+    await expect(removeTickets([['acc-1', volunteer]])).rejects.toThrow('remove failed');
   });
 });
 
@@ -597,6 +604,163 @@ describe('userHasTicket', () => {
       mockQuery.mockRejectedValueOnce(new Error('connection lost'));
 
       await expect(userHasTicket(USER_ID, EVENT_ID)).rejects.toThrow('connection lost');
+    });
+  });
+});
+
+describe('removeShiftsForLostTickets', () => {
+  it.each([{ provider: undefined }, { provider: '' }, { provider: 'eventbrite' }])(
+    'returns an empty array without querying when TICKETING_PROVIDER is $provider',
+    async ({ provider }) => {
+      setProvider(provider);
+
+      await expect(removeShiftsForLostTickets([['acc-1', volunteer]], 'pretix')).resolves.toEqual(
+        []
+      );
+
+      expect(mockQuery).not.toHaveBeenCalled();
+    }
+  );
+
+  it('returns an empty array without querying when nothing was canceled', async () => {
+    await expect(removeShiftsForLostTickets([], 'pretix')).resolves.toEqual([]);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  describe('the query', () => {
+    it('removes the shifts in a single statement', async () => {
+      await removeShiftsForLostTickets(
+        [
+          ['acc-1', volunteer],
+          ['acc-1', dayPass],
+          ['acc-2', meetup]
+        ],
+        'pretix'
+      );
+
+      expect(mockQuery).toHaveBeenCalledTimes(1);
+      expect(lastQuery().sql).toContain('DELETE FROM shift_volunteer sv');
+    });
+
+    it('passes the account ids and ticket strings as parallel arrays, then the provider', async () => {
+      await removeShiftsForLostTickets(
+        [
+          ['acc-1', volunteer],
+          ['acc-1', dayPass],
+          ['acc-2', meetup]
+        ],
+        'pretix'
+      );
+
+      expect(lastQuery().params).toEqual([
+        ['acc-1', 'acc-1', 'acc-2'],
+        [VOLUNTEER, DAY_PASS, MEETUP],
+        'pretix'
+      ]);
+    });
+
+    it('serialises every canceled ticket with ticketToString, and does not send the order references', async () => {
+      await removeShiftsForLostTickets(
+        [
+          ['acc-1', volunteer],
+          ['acc-2', meetup]
+        ],
+        'pretix'
+      );
+
+      expect(mockTicketToString).toHaveBeenCalledTimes(2);
+      expect(mockTicketToString).toHaveBeenCalledWith(volunteer);
+      expect(mockTicketToString).toHaveBeenCalledWith(meetup);
+      expect(lastQuery().params).toHaveLength(3);
+      expect(JSON.stringify(lastQuery().params)).not.toContain(VOLUNTEER_ORDER);
+    });
+
+    it('passes the provider it was given, not a fixed one', async () => {
+      await removeShiftsForLostTickets([['acc-1', volunteer]], 'some-other-provider');
+
+      expect(lastQuery().params[2]).toBe('some-other-provider');
+    });
+
+    it('only considers accounts from the given provider', async () => {
+      await removeShiftsForLostTickets([['acc-1', volunteer]], 'pretix');
+
+      expect(lastQuery().sql).toContain(
+        'JOIN account acc ON acc."accountId" = c."accountId" AND acc."providerId" = $3'
+      );
+    });
+
+    it('starts from the canceled tickets, so only their users and the events that required them are affected', async () => {
+      await removeShiftsForLostTickets([['acc-1', volunteer]], 'pretix');
+
+      const { sql } = lastQuery();
+      expect(sql).toContain('FROM unnest($1::text[], $2::text[]) AS c("accountId", ticket)');
+      expect(sql).toContain('JOIN ticket_requirement tr ON tr.ticket = c.ticket');
+      expect(sql).toContain('DELETE FROM shift_volunteer sv USING affected a, shift s, team t');
+      expect(sql).toContain('AND t."eventId" = a."eventId"');
+    });
+
+    it('keeps the signups of anyone who still holds a ticket that meets one of the event’s requirements', async () => {
+      await removeShiftsForLostTickets([['acc-1', volunteer]], 'pretix');
+
+      const { sql } = lastQuery();
+      expect(sql).toContain('AND NOT EXISTS (');
+      expect(sql).toContain('JOIN account_ticket atk ON atk."accountId" = acc2."accountId"');
+      expect(sql).toContain('JOIN ticket_requirement tr2 ON tr2.ticket = atk.ticket');
+      expect(sql).toContain('WHERE acc2."userId" = a."userId" AND tr2."eventId" = a."eventId"');
+    });
+
+    it('returns the removed signups', async () => {
+      await removeShiftsForLostTickets([['acc-1', volunteer]], 'pretix');
+
+      expect(lastQuery().sql).toContain(
+        'RETURNING sv.user_id AS "userId", sv.shift_id AS "shiftId", a."eventId"'
+      );
+    });
+  });
+
+  describe('the result', () => {
+    it('returns the rows the database returned', async () => {
+      const removed = [
+        { userId: 'user-1', shiftId: 'shift-1', eventId: EVENT_ID },
+        { userId: 'user-1', shiftId: 'shift-2', eventId: EVENT_ID }
+      ];
+      mockQuery.mockResolvedValueOnce({ rows: removed });
+
+      await expect(removeShiftsForLostTickets([['acc-1', volunteer]], 'pretix')).resolves.toEqual(
+        removed
+      );
+    });
+
+    it('returns an empty array when no signups were removed', async () => {
+      await expect(removeShiftsForLostTickets([['acc-1', volunteer]], 'pretix')).resolves.toEqual(
+        []
+      );
+    });
+  });
+
+  describe('where it runs', () => {
+    it('uses the pool when no client is given', async () => {
+      await removeShiftsForLostTickets([['acc-1', volunteer]], 'pretix');
+
+      expect(mockQuery).toHaveBeenCalledTimes(1);
+    });
+
+    it('uses the provided client instead of the pool, so it sees the transaction’s uncommitted changes', async () => {
+      const { client, query } = makeClient();
+
+      await removeShiftsForLostTickets([['acc-1', volunteer]], 'pretix', client);
+
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(lastQuery(query).params).toEqual([['acc-1'], [VOLUNTEER], 'pretix']);
+      expect(mockQuery).not.toHaveBeenCalled();
+    });
+
+    it('propagates database errors', async () => {
+      mockQuery.mockRejectedValueOnce(new Error('delete failed'));
+
+      await expect(removeShiftsForLostTickets([['acc-1', volunteer]], 'pretix')).rejects.toThrow(
+        'delete failed'
+      );
     });
   });
 });
