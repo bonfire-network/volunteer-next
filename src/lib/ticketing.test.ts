@@ -99,9 +99,10 @@ const setupPretix = (ordersByOrganiser: Record<string, unknown[]>) => {
   mockGetOrganiser.mockImplementation(async (slug: string) =>
     organisers.find((organiser) => organiser.slug === slug)
   );
-  mockGetOrders.mockImplementation(
-    async ({ organiser }: { organiser: string }) => ordersByOrganiser[organiser] ?? []
-  );
+  mockGetOrders.mockImplementation(async ({ organiser }: { organiser: string }) => ({
+    data: ordersByOrganiser[organiser] ?? [],
+    timestamp: 'time'
+  }));
 };
 
 /** Every [account, ticket] pair that was passed to addTickets. */
@@ -240,19 +241,19 @@ describe('syncTickets', () => {
 
       await syncTickets();
 
-      expect(mockSaveHistory).toHaveBeenCalledWith('pretix', ['org-a'], 'success', client);
+      expect(mockSaveHistory).toHaveBeenCalledWith('pretix', ['org-a'], 'success', 'time', client);
     });
 
     it('does not open a transaction until every organiser’s orders have been fetched', async () => {
-      let resolveOrgB!: (orders: unknown[]) => void;
+      let resolveOrgB!: (orders: { data: unknown[] }) => void;
       mockGetOrganisers.mockResolvedValue([
         { slug: 'org-a', name: 'A' },
         { slug: 'org-b', name: 'B' }
       ]);
       mockGetOrders.mockImplementation(({ organiser }) =>
         organiser === 'org-a'
-          ? Promise.resolve([makeOrder()])
-          : new Promise<unknown[]>((resolve) => (resolveOrgB = resolve))
+          ? Promise.resolve({ data: [makeOrder()] })
+          : new Promise<{ data: unknown[] }>((resolve) => (resolveOrgB = resolve))
       );
 
       const pending = syncTickets();
@@ -260,7 +261,7 @@ describe('syncTickets', () => {
 
       expect(mockInTransaction).not.toHaveBeenCalled();
 
-      resolveOrgB([]);
+      resolveOrgB({ data: [] });
       await pending;
 
       expect(mockInTransaction).toHaveBeenCalledTimes(1);
@@ -300,7 +301,7 @@ describe('syncTickets', () => {
         if (organiser === 'org-b') {
           throw error;
         }
-        return [makeOrder()];
+        return { data: [makeOrder()] };
       });
 
       await expect(syncTickets()).resolves.toBeUndefined();

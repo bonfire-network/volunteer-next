@@ -17,7 +17,7 @@ const ORDER_FIELDS = [
 
 const stripSlashes = (host: string) => host.replace(/\/+$/, '');
 
-const doFetch = async <T>(uri: string | URL): Promise<T> => {
+const doFetch = async <T>(uri: string | URL): Promise<WithTimestamp<T>> => {
   const result = await fetch(uri, {
     headers: {
       Authorization: `Token ${PRETIX_API_KEY}`,
@@ -28,7 +28,13 @@ const doFetch = async <T>(uri: string | URL): Promise<T> => {
     throw new Error(`Pretix call to ${uri} failed: ${result.status} ${result.statusText}`);
   }
 
-  return result.json();
+  const timestamp = result.headers.get('X-Page-Generated') ?? new Date().toISOString();
+  const data = await result.json();
+
+  return {
+    timestamp,
+    data
+  };
 };
 
 const buildUrl = (uri: string, params: Record<string, string | string[]>): URL => {
@@ -48,7 +54,7 @@ const buildUrl = (uri: string, params: Record<string, string | string[]>): URL =
 const getListFromPretix = async <T>(
   endpoint: string,
   params: Record<string, string | string[]> = {}
-): Promise<T[]> => {
+): Promise<WithTimestamp<T[]>> => {
   if (!PRETIX_API_KEY) {
     throw new Error('PRETIX_API_KEY missing in environment');
   }
@@ -59,16 +65,18 @@ const getListFromPretix = async <T>(
   const results: T[] = [];
   const url = buildUrl(`${stripSlashes(PRETIX_HOST)}/api/v1/${endpoint}`, params);
 
+  let timestamp = '';
   for (let uri: string | URL | null = url; uri; ) {
-    const result: Paginated<T> = await doFetch<Paginated<T>>(uri);
-    results.push(...result.results);
-    uri = result.next;
+    const res: WithTimestamp<Paginated<T>> = await doFetch(uri);
+    results.push(...res.data.results);
+    uri = res.data.next;
     if (uri && new URL(uri).origin !== stripSlashes(PRETIX_HOST)) {
       throw new Error('Pretix pagination is redirecting outside of PRETIX_HOST');
     }
+    timestamp = res.timestamp;
   }
 
-  return results;
+  return { data: results, timestamp };
 };
 
 const getFromPretix = async <T>(
@@ -82,24 +90,31 @@ const getFromPretix = async <T>(
     throw new Error('PRETIX_HOST missing in environment');
   }
   const url = buildUrl(`${stripSlashes(PRETIX_HOST)}/api/v1/${endpoint}`, params);
-  return doFetch<T>(url);
+  return (await doFetch<T>(url)).data;
 };
 
 const withOrganiser =
   <T>(endpoint: string, params: Record<string, string | string[]> = {}) =>
   async (organiser?: string): Promise<T[]> => {
     if (organiser) {
-      return await getListFromPretix(
-        `organizers/${encodeURIComponent(organiser)}/${endpoint}`,
-        params
-      );
+      return (
+        await getListFromPretix<T>(
+          `organizers/${encodeURIComponent(organiser)}/${endpoint}`,
+          params
+        )
+      ).data;
     }
     const organisers = await getOrganisers();
     return (
       await Promise.all(
         organisers.map<Promise<T[]>>(
           async ({ slug }) =>
-            await getListFromPretix(`organizers/${encodeURIComponent(slug)}/${endpoint}`, params)
+            (
+              await getListFromPretix<T>(
+                `organizers/${encodeURIComponent(slug)}/${endpoint}`,
+                params
+              )
+            ).data
         )
       )
     ).flat();
@@ -118,7 +133,7 @@ export const getOrganiser = async (organiser: TicketOrganiser): Promise<PretixOr
  * @returns An array of PretixOrganisers
  */
 export const getOrganisers = async (): Promise<PretixOrganiser[]> =>
-  await getListFromPretix('organizers');
+  (await getListFromPretix<PretixOrganiser>('organizers')).data;
 
 /**
  * Fetches a list of all Events from Pretix
@@ -149,7 +164,7 @@ export const getOrders = async ({
   organiser: TicketOrganiser;
   event?: TicketEvent;
   since?: DatetimeString;
-}): Promise<PretixOrder[]> => {
+}): Promise<WithTimestamp<PretixOrder[]>> => {
   const options: Record<string, string | string[]> = {
     include_canceled_positions: 'true',
     include: ORDER_FIELDS
@@ -194,9 +209,11 @@ export const getItems = async (
   organiser: TicketOrganiser,
   event: TicketEvent
 ): Promise<PretixItem[]> =>
-  getListFromPretix(
-    `organizers/${encodeURIComponent(organiser)}/events/${encodeURIComponent(event)}/items`
-  );
+  (
+    await getListFromPretix<PretixItem>(
+      `organizers/${encodeURIComponent(organiser)}/events/${encodeURIComponent(event)}/items`
+    )
+  ).data;
 /**
  * Generates a TicketingContext using the Pretix API
  * @returns A TicketingContext loaded from the Pretix API

@@ -388,3 +388,8 @@ interface PretixWebhookBody {
   code: string;
   action: string;
 }
+
+interface WithTimestamp<T> {
+  timestamp: DatetimeString;
+  data: T;
+}

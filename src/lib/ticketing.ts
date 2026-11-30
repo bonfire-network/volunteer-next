@@ -32,19 +32,33 @@ export const syncTickets = async () => {
       : await getOrganisers();
     const organiserKeys = organisersData.map((o) => o.slug);
     const lastSync = await getLastSuccessfulSync(ticketingProvider, organiserKeys);
-    const orders = (
-      await Promise.all(
-        organisersData.map(async (o) =>
-          (await getOrders({ organiser: o.slug, since: lastSync[o.slug] })).map((or) => ({
+    const organisers = await Promise.all(
+      organisersData.map<Promise<[TicketOrganiser, WithTimestamp<PretixOrder[]>]>>(async (o) => {
+        return [
+          o.slug,
+          await getOrders({
             organiser: o.slug,
-            order: or
-          }))
-        )
-      )
-    ).flat();
+            since: lastSync[o.slug]
+          })
+        ];
+      })
+    );
+
+    const earliestTimestamp = organisers.reduce((prev, curr) =>
+      new Date(prev[1].timestamp) < new Date(curr[1].timestamp) ? prev : curr
+    )[1].timestamp;
+    const orders = organisers.flatMap(([organiser, { data }]) =>
+      data.map((order) => ({ order, organiser }))
+    );
     return await inTransaction(async (client) => {
       await syncTicketsForOrders(orders, client);
-      await saveTicketSyncHistory(ticketingProvider, organiserKeys, 'success', client);
+      await saveTicketSyncHistory(
+        ticketingProvider,
+        organiserKeys,
+        'success',
+        earliestTimestamp,
+        client
+      );
     });
   } catch (e) {
     console.error('Failed to sync tickets', e);

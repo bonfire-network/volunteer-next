@@ -43,7 +43,7 @@ const page = <T>(results: T[], next: string | null = null) => ({
   results
 });
 
-type FakeResponse = Pick<Response, 'ok' | 'status' | 'statusText' | 'json'>;
+type FakeResponse = Pick<Response, 'ok' | 'status' | 'statusText' | 'json' | 'headers'>;
 
 const fakeResponse = (
   body: unknown,
@@ -52,7 +52,8 @@ const fakeResponse = (
   ok: status >= 200 && status < 300,
   status,
   statusText,
-  json: async () => body
+  json: async () => body,
+  headers: new Headers({ 'X-Page-Generated': 'time' })
 });
 
 const json = (body: unknown) => fakeResponse(body);
@@ -393,7 +394,10 @@ describe('getOrders', () => {
     useRoutes({ [ordersUrl]: page(orders) });
     const { getOrders } = await load();
 
-    await expect(getOrders({ organiser: 'acme', event: 'fest' })).resolves.toEqual(orders);
+    await expect(getOrders({ organiser: 'acme', event: 'fest' })).resolves.toEqual({
+      data: orders,
+      timestamp: 'time'
+    });
   });
 
   it('requests the organiser orders endpoint if event is omitted', async () => {
@@ -401,7 +405,10 @@ describe('getOrders', () => {
     useRoutes({ [`${HOST}/api/v1/organizers/acme/orders`]: page(orders) });
     const { getOrders } = await load();
 
-    await expect(getOrders({ organiser: 'acme' })).resolves.toEqual(orders);
+    await expect(getOrders({ organiser: 'acme' })).resolves.toEqual({
+      data: orders,
+      timestamp: 'time'
+    });
   });
 
   it('follows pagination', async () => {
@@ -412,7 +419,7 @@ describe('getOrders', () => {
     });
     const { getOrders } = await load();
 
-    const result = await getOrders({ organiser: 'acme', event: 'fest' });
+    const result = (await getOrders({ organiser: 'acme', event: 'fest' })).data;
 
     expect(result.map((o) => o.code)).toEqual(['A', 'B']);
   });
@@ -711,7 +718,10 @@ describe('hardening', () => {
       });
       const { getOrders } = await load();
 
-      await expect(getOrders({ organiser: 'o/1', event: 'e 1' })).resolves.toEqual([{ code: 'A' }]);
+      await expect(getOrders({ organiser: 'o/1', event: 'e 1' })).resolves.toEqual({
+        data: [{ code: 'A' }],
+        timestamp: 'time'
+      });
     });
 
     it('URL-encodes slugs that came back from the organiser list', async () => {

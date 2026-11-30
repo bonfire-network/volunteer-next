@@ -175,6 +175,7 @@ export const saveTicketSyncHistory = async (
   provider: TicketProvider,
   organisers: TicketOrganiser[],
   status: TicketSyncHistoryStatus,
+  time: DatetimeString,
   client?: PoolClient
 ) => {
   if (!isTicketingEnabled() || organisers.length === 0) {
@@ -183,14 +184,14 @@ export const saveTicketSyncHistory = async (
   const db = client || pool;
   const placeholders = organisers
     .map((_, index) => {
-      const base = index * 3;
-      return `($${base + 1}, $${base + 2}, $${base + 3})`;
+      const base = index * 4;
+      return `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4})`;
     })
     .join(', ');
-  const params = organisers.flatMap((organiser) => [provider, organiser, status]);
+  const params = organisers.flatMap((organiser) => [provider, organiser, status, time]);
   await db.query(
     `
-    INSERT INTO ticket_sync_history ("provider", "organiser", "status")
+    INSERT INTO ticket_sync_history ("provider", "organiser", "status", "createdAt")
     VALUES ${placeholders}
     `,
     params
