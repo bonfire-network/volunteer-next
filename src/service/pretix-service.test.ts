@@ -271,7 +271,7 @@ describe('error handling', () => {
   });
 });
 
-describe('getEvents / getCustomers', () => {
+describe('getEvents', () => {
   describe('with an organiser slug', () => {
     it('getEvents fetches only that organiser', async () => {
       const events = [{ slug: 'fest-2026' }];
@@ -280,14 +280,6 @@ describe('getEvents / getCustomers', () => {
 
       await expect(getEvents('acme')).resolves.toEqual(events);
       expect(calledUrls()).toEqual([`${HOST}/api/v1/organizers/acme/events`]);
-    });
-
-    it('getCustomers fetches only that organiser', async () => {
-      const customers = [{ identifier: 'C1' }];
-      useRoutes({ [`${HOST}/api/v1/organizers/acme/customers`]: page(customers) });
-      const { getCustomers } = await load();
-
-      await expect(getCustomers('acme')).resolves.toEqual(customers);
     });
 
     it('does not request the organiser list', async () => {
@@ -329,19 +321,6 @@ describe('getEvents / getCustomers', () => {
       expect(result.map((e) => e.slug)).toEqual(['a1', 'a2', 'g1']);
       expect(calledUrls()[0]).toBe(organisersUrl);
       expect(fetchMock).toHaveBeenCalledTimes(3);
-    });
-
-    it('works for customers too', async () => {
-      useRoutes({
-        [organisersUrl]: page([{ slug: 'acme' }, { slug: 'globex' }]),
-        [`${HOST}/api/v1/organizers/acme/customers`]: page([{ identifier: 'A' }]),
-        [`${HOST}/api/v1/organizers/globex/customers`]: page([{ identifier: 'B' }])
-      });
-      const { getCustomers } = await load();
-
-      const result = await getCustomers();
-
-      expect(result.map((c) => c.identifier)).toEqual(['A', 'B']);
     });
 
     it('returns an empty array when there are no organisers', async () => {

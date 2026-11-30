@@ -14,7 +14,7 @@ import {
   saveTicketSyncHistory
 } from '@/service/ticketing-service';
 import { isTicketingEnabled } from './environment';
-import { PoolClient } from 'pg';
+import { type PoolClient } from 'pg';
 
 /**
  * Fetches all purchased tickets from the ticketing provider

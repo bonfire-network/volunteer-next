@@ -143,13 +143,6 @@ export const getOrganisers = async (): Promise<PretixOrganiser[]> =>
 export const getEvents = withOrganiser<PretixEvent>('events');
 
 /**
- * Fetches a list of all Customers from Pretix
- * @param organiser? - Optional Organiser slug to fetch customers for. If omitted, fetches for all organisers
- * @returns An array of PretixCustomers
- */
-export const getCustomers = withOrganiser<PretixCustomer>('customers');
-
-/**
  * Fetches a list of all Orders from Pretix
  * @param organiser - Organiser slug to fetch orders for
  * @param event - Optional event slug to fetch orders for. Otherwise fetches across all events
