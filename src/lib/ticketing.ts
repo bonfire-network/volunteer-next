@@ -44,6 +44,10 @@ export const syncTickets = async () => {
       })
     );
 
+    if (organisers.length === 0) {
+      return;
+    }
+
     const earliestTimestamp = organisers.reduce((prev, curr) =>
       new Date(prev[1].timestamp) < new Date(curr[1].timestamp) ? prev : curr
     )[1].timestamp;

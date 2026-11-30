@@ -28,7 +28,10 @@ const doFetch = async <T>(uri: string | URL): Promise<WithTimestamp<T>> => {
     throw new Error(`Pretix call to ${uri} failed: ${result.status} ${result.statusText}`);
   }
 
-  const timestamp = result.headers.get('X-Page-Generated') ?? new Date().toISOString();
+  const timestamp = result.headers.get('X-Page-Generated');
+  if (!timestamp) {
+    throw new Error('Expected an X-Page-Generated header in response (╥﹏╥)');
+  }
   const data = await result.json();
 
   return {
@@ -65,7 +68,7 @@ const getListFromPretix = async <T>(
   const results: T[] = [];
   const url = buildUrl(`${stripSlashes(PRETIX_HOST)}/api/v1/${endpoint}`, params);
 
-  let timestamp = '';
+  let timestamp: string | undefined = undefined;
   for (let uri: string | URL | null = url; uri; ) {
     const res: WithTimestamp<Paginated<T>> = await doFetch(uri);
     results.push(...res.data.results);
@@ -73,10 +76,10 @@ const getListFromPretix = async <T>(
     if (uri && new URL(uri).origin !== stripSlashes(PRETIX_HOST)) {
       throw new Error('Pretix pagination is redirecting outside of PRETIX_HOST');
     }
-    timestamp = res.timestamp;
+    timestamp = timestamp ?? res.timestamp;
   }
 
-  return { data: results, timestamp };
+  return { data: results, timestamp: timestamp! };
 };
 
 const getFromPretix = async <T>(
