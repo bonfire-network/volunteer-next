@@ -4,7 +4,7 @@
  * @author Michael Townsend <@continuities>
  */
 
-const { PRETIX_API_KEY, PRETIX_HOST, PRETIX_ORGANISER } = process.env;
+const { PRETIX_API_KEY, PRETIX_HOST, PRETIX_ORGANISER, NODE_ENV } = process.env;
 
 const ORDER_FIELDS = [
   'status',
@@ -173,6 +173,9 @@ export const getOrders = async ({
   if (since) {
     options.modified_since = since;
   }
+  if (NODE_ENV === 'production') {
+    options.testmode = 'false';
+  }
   return getListFromPretix(
     `organizers/${encodeURIComponent(organiser)}${eventComponent}/orders`,
     options
@@ -190,14 +193,19 @@ export const getOrder = async (
   organiser: TicketOrganiser,
   event: TicketEvent,
   code: TicketOrderCode
-): Promise<PretixOrder> =>
-  getFromPretix(
+): Promise<PretixOrder> => {
+  const options: Record<string, string | string[]> = {
+    include_canceled_positions: 'true',
+    include: ORDER_FIELDS
+  };
+  if (NODE_ENV === 'production') {
+    options.testmode = 'false';
+  }
+  return getFromPretix(
     `organizers/${encodeURIComponent(organiser)}/events/${encodeURIComponent(event)}/orders/${encodeURIComponent(code)}`,
-    {
-      include_canceled_positions: 'true',
-      include: ORDER_FIELDS
-    }
+    options
   );
+};
 
 /**
  * Fetches a list of all Items from Pretix
