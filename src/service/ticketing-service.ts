@@ -166,25 +166,63 @@ export const removeTickets = async (
 /**
  * Saves sync history to the database
  * @param provider Provider that was synced
+ * @param organiser The list of organisers that were synced
  * @param status Status of the sync
  * @param client Optional PoolClient for transactions
  * @returns Promise<void>
  */
 export const saveTicketSyncHistory = async (
   provider: TicketProvider,
+  organisers: TicketOrganiser[],
   status: TicketSyncHistoryStatus,
   client?: PoolClient
 ) => {
-  if (!isTicketingEnabled()) {
+  if (!isTicketingEnabled() || organisers.length === 0) {
     return;
   }
   const db = client || pool;
+  const placeholders = organisers
+    .map((_, index) => {
+      const base = index * 3;
+      return `($${base + 1}, $${base + 2}, $${base + 3})`;
+    })
+    .join(', ');
+  const params = organisers.flatMap((organiser) => [provider, organiser, status]);
   await db.query(
     `
-    INSERT INTO ticket_sync_history ("provider", "status")
-    VALUES ($1, $2)
+    INSERT INTO ticket_sync_history ("provider", "organiser", "status")
+    VALUES ${placeholders}
     `,
-    [provider, status]
+    params
+  );
+};
+
+/**
+ * Gets the last time each specified organiser was successfully synced, in ISO datetime string format
+ * @param provider Provider to check
+ * @param organisers List of organisers to check
+ * @param client Optional PoolClient for transactions
+ * @returns A mapping of organisers to their last successful sync in ISO string format
+ */
+export const getLastSuccessfulSync = async (
+  provider: TicketProvider,
+  organisers: TicketOrganiser[],
+  client?: PoolClient
+): Promise<Record<TicketOrganiser, DatetimeString>> => {
+  const db = client || pool;
+  const { rows } = await db.query(
+    `
+    SELECT DISTINCT ON (organiser) "createdAt", organiser
+    FROM ticket_sync_history
+    WHERE provider = $1
+    AND organiser = ANY($2::text[])
+    AND status = 'success'
+    ORDER BY organiser, "createdAt" DESC
+    `,
+    [provider, organisers]
+  );
+  return Object.fromEntries(
+    rows.map(({ organiser, createdAt }) => [organiser, createdAt.toISOString()])
   );
 };
 

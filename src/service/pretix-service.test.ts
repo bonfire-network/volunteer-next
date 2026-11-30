@@ -6,6 +6,15 @@ type Env = { host?: string; apiKey?: string };
 const ORIGINAL_ENV = { ...process.env };
 const ORIGINAL_FETCH = global.fetch;
 
+const ORDER_FIELDS = [
+  'status',
+  'customer',
+  'event',
+  'code',
+  'positions.item',
+  'positions.canceled'
+];
+
 const setEnv = (name: string, value: string | undefined) => {
   if (value === undefined) {
     delete process.env[name];
@@ -70,16 +79,23 @@ const installFetch = (mock: jest.Mock) => {
 const useRoutes = (routes: Record<string, unknown | (() => FakeResponse)>) =>
   installFetch(
     jest.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (!(url in routes)) {
-        throw new Error(`Unexpected fetch to ${url}`);
+      const full = String(input);
+      const key = full in routes ? full : full.split('?')[0];
+      if (!(key in routes)) {
+        throw new Error(`Unexpected fetch to ${full}`);
       }
-      const route = routes[url];
+      const route = routes[key];
       return typeof route === 'function' ? (route as () => FakeResponse)() : json(route);
     })
   );
 
 const calledUrls = () => fetchMock.mock.calls.map(([url]) => String(url));
+
+/** The URLs that were fetched, without their query strings. */
+const calledPaths = () => calledUrls().map((url) => url.split('?')[0]);
+
+/** The query parameters of the nth fetch call. */
+const paramsOfCall = (index = 0) => new URL(calledUrls()[index]).searchParams;
 
 beforeEach(() => {
   installFetch(jest.fn());
@@ -369,47 +385,34 @@ describe('getEvents / getCustomers', () => {
   });
 });
 
-describe('getOrders / getOrderPositions', () => {
-  it('getOrders requests the event’s orders endpoint', async () => {
+describe('getOrders', () => {
+  const ordersUrl = `${HOST}/api/v1/organizers/acme/events/fest/orders`;
+
+  it('requests the event’s orders endpoint', async () => {
     const orders = [{ code: 'ABC12' }];
-    useRoutes({
-      [`${HOST}/api/v1/organizers/acme/events/fest/orders?include_canceled_positions=true`]:
-        page(orders)
-    });
+    useRoutes({ [ordersUrl]: page(orders) });
     const { getOrders } = await load();
 
-    await expect(getOrders('acme', 'fest')).resolves.toEqual(orders);
+    await expect(getOrders({ organiser: 'acme', event: 'fest' })).resolves.toEqual(orders);
   });
-  it('getOrders requests the organiser orders endpoint if event is omitted', async () => {
+
+  it('requests the organiser orders endpoint if event is omitted', async () => {
     const orders = [{ code: 'ABC12' }];
-    useRoutes({
-      [`${HOST}/api/v1/organizers/acme/orders?include_canceled_positions=true`]: page(orders)
-    });
+    useRoutes({ [`${HOST}/api/v1/organizers/acme/orders`]: page(orders) });
     const { getOrders } = await load();
 
-    await expect(getOrders('acme')).resolves.toEqual(orders);
+    await expect(getOrders({ organiser: 'acme' })).resolves.toEqual(orders);
   });
 
-  it('getOrderPositions requests the event’s orderpositions endpoint', async () => {
-    const positions = [{ id: 1 }, { id: 2 }];
+  it('follows pagination', async () => {
+    const p2 = `${ordersUrl}/?page=2`;
     useRoutes({
-      [`${HOST}/api/v1/organizers/acme/events/fest/orderpositions`]: page(positions)
-    });
-    const { getOrderPositions } = await load();
-
-    await expect(getOrderPositions('acme', 'fest')).resolves.toEqual(positions);
-  });
-
-  it('getOrders follows pagination', async () => {
-    const base = `${HOST}/api/v1/organizers/acme/events/fest/orders?include_canceled_positions=true`;
-    const p2 = `${base}/?page=2`;
-    useRoutes({
-      [base]: page([{ code: 'A' }], p2),
+      [ordersUrl]: page([{ code: 'A' }], p2),
       [p2]: page([{ code: 'B' }])
     });
     const { getOrders } = await load();
 
-    const result = await getOrders('acme', 'fest');
+    const result = await getOrders({ organiser: 'acme', event: 'fest' });
 
     expect(result.map((o) => o.code)).toEqual(['A', 'B']);
   });
@@ -418,16 +421,75 @@ describe('getOrders / getOrderPositions', () => {
     fetchMock.mockResolvedValue(json(page([])));
     const { getOrders } = await load();
 
-    await getOrders('acme', 'fest');
+    await getOrders({ organiser: 'acme', event: 'fest' });
 
-    expect(calledUrls()).toEqual([
-      `${HOST}/api/v1/organizers/acme/events/fest/orders?include_canceled_positions=true`
-    ]);
+    expect(calledPaths()).toEqual([ordersUrl]);
+  });
+
+  describe('query parameters', () => {
+    it('asks for canceled positions', async () => {
+      fetchMock.mockResolvedValue(json(page([])));
+      const { getOrders } = await load();
+
+      await getOrders({ organiser: 'acme' });
+
+      expect(paramsOfCall().get('include_canceled_positions')).toBe('true');
+    });
+
+    it('limits the response to the order fields the sync needs, as repeated `include` params', async () => {
+      fetchMock.mockResolvedValue(json(page([])));
+      const { getOrders } = await load();
+
+      await getOrders({ organiser: 'acme' });
+
+      // One param per field, not a single comma-joined value
+      expect(paramsOfCall().getAll('include')).toEqual(ORDER_FIELDS);
+    });
+
+    it('sends no modified_since when `since` is omitted', async () => {
+      fetchMock.mockResolvedValue(json(page([])));
+      const { getOrders } = await load();
+
+      await getOrders({ organiser: 'acme' });
+
+      expect(paramsOfCall().has('modified_since')).toBe(false);
+    });
+
+    it('sends modified_since when `since` is given', async () => {
+      fetchMock.mockResolvedValue(json(page([])));
+      const { getOrders } = await load();
+
+      await getOrders({ organiser: 'acme', since: '2026-11-30T10:00:00+00:00' });
+
+      expect(paramsOfCall().get('modified_since')).toBe('2026-11-30T10:00:00+00:00');
+    });
+
+    it('URL-encodes the `since` value, so a "+" offset is not read as a space', async () => {
+      fetchMock.mockResolvedValue(json(page([])));
+      const { getOrders } = await load();
+
+      await getOrders({ organiser: 'acme', since: '2026-11-30T10:00:00+00:00' });
+
+      expect(calledUrls()[0]).toContain('modified_since=2026-11-30T10%3A00%3A00%2B00%3A00');
+    });
+
+    it('keeps the other parameters when `since` is given, and combines it with an event', async () => {
+      fetchMock.mockResolvedValue(json(page([])));
+      const { getOrders } = await load();
+
+      await getOrders({ organiser: 'acme', event: 'fest', since: '2026-11-30T10:00:00Z' });
+
+      const params = paramsOfCall();
+      expect(calledPaths()).toEqual([ordersUrl]);
+      expect(params.get('include_canceled_positions')).toBe('true');
+      expect(params.getAll('include')).toEqual(ORDER_FIELDS);
+      expect(params.get('modified_since')).toBe('2026-11-30T10:00:00Z');
+    });
   });
 });
 
 describe('getOrder', () => {
-  const orderUrl = `${HOST}/api/v1/organizers/acme/events/fest/orders/ABC12?include_canceled_positions=true`;
+  const orderUrl = `${HOST}/api/v1/organizers/acme/events/fest/orders/ABC12`;
   const order = {
     code: 'ABC12',
     status: 'p',
@@ -435,13 +497,33 @@ describe('getOrder', () => {
     positions: [{ item: 11, canceled: false }]
   };
 
-  it('requests the single order endpoint, including canceled positions', async () => {
+  it('requests the single order endpoint', async () => {
     useRoutes({ [orderUrl]: order });
     const { getOrder } = await load();
 
     await getOrder('acme', 'fest', 'ABC12');
 
-    expect(calledUrls()).toEqual([orderUrl]);
+    expect(calledPaths()).toEqual([orderUrl]);
+  });
+
+  it('asks for canceled positions, and only the order fields the sync needs', async () => {
+    useRoutes({ [orderUrl]: order });
+    const { getOrder } = await load();
+
+    await getOrder('acme', 'fest', 'ABC12');
+
+    const params = paramsOfCall();
+    expect(params.get('include_canceled_positions')).toBe('true');
+    expect(params.getAll('include')).toEqual(ORDER_FIELDS);
+  });
+
+  it('never sends modified_since', async () => {
+    useRoutes({ [orderUrl]: order });
+    const { getOrder } = await load();
+
+    await getOrder('acme', 'fest', 'ABC12');
+
+    expect(paramsOfCall().has('modified_since')).toBe(false);
   });
 
   it('returns the order object as is, not a list', async () => {
@@ -458,7 +540,7 @@ describe('getOrder', () => {
     await getOrder('acme', 'fest', 'ABC12');
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(calledUrls()).not.toContain(`${HOST}/api/v1/organizers`);
+    expect(calledPaths()).not.toContain(`${HOST}/api/v1/organizers`);
   });
 
   it('sends the token and JSON accept headers', async () => {
@@ -480,15 +562,12 @@ describe('getOrder', () => {
 
     await getOrder('acme', 'fest', 'ABC12');
 
-    expect(calledUrls()).toEqual([orderUrl]);
+    expect(calledPaths()).toEqual([orderUrl]);
   });
 
   it('uses the host from the environment at import time', async () => {
     const other = 'https://other.example.org';
-    useRoutes({
-      [`${other}/api/v1/organizers/acme/events/fest/orders/ABC12?include_canceled_positions=true`]:
-        order
-    });
+    useRoutes({ [`${other}/api/v1/organizers/acme/events/fest/orders/ABC12`]: order });
     const { getOrder } = await load({ host: other });
 
     await expect(getOrder('acme', 'fest', 'ABC12')).resolves.toEqual(order);
@@ -497,8 +576,7 @@ describe('getOrder', () => {
   describe('slug encoding', () => {
     it('URL-encodes the organiser, event and order code in the path', async () => {
       useRoutes({
-        [`${HOST}/api/v1/organizers/o%2F1/events/e%201/orders/A%2FB?include_canceled_positions=true`]:
-          order
+        [`${HOST}/api/v1/organizers/o%2F1/events/e%201/orders/A%2FB`]: order
       });
       const { getOrder } = await load();
 
@@ -507,8 +585,7 @@ describe('getOrder', () => {
 
     it('does not let a path-traversal slug escape its segment', async () => {
       useRoutes({
-        [`${HOST}/api/v1/organizers/acme%20corp%2F..%2Fadmin/events/fest/orders/ABC12?include_canceled_positions=true`]:
-          order
+        [`${HOST}/api/v1/organizers/acme%20corp%2F..%2Fadmin/events/fest/orders/ABC12`]: order
       });
       const { getOrder } = await load();
 
@@ -516,7 +593,7 @@ describe('getOrder', () => {
     });
 
     it('leaves ordinary slugs and codes unchanged', async () => {
-      const url = `${HOST}/api/v1/organizers/acme-2026_x/events/fest-1/orders/ABC12?include_canceled_positions=true`;
+      const url = `${HOST}/api/v1/organizers/acme-2026_x/events/fest-1/orders/ABC12`;
       useRoutes({ [url]: order });
       const { getOrder } = await load();
 
@@ -547,8 +624,9 @@ describe('getOrder', () => {
       useRoutes({ [orderUrl]: () => failure(404, 'Not Found') });
       const { getOrder } = await load();
 
+      // The URI in the message now carries the query string, so match around it
       await expect(getOrder('acme', 'fest', 'ABC12')).rejects.toThrow(
-        `Pretix call to ${orderUrl} failed: 404 Not Found`
+        /Pretix call to .*\/orders\/ABC12\?.* failed: 404 Not Found/
       );
     });
 
@@ -629,21 +707,11 @@ describe('hardening', () => {
 
     it('URL-encodes organiser and event slugs for orders', async () => {
       useRoutes({
-        [`${HOST}/api/v1/organizers/o%2F1/events/e%201/orders?include_canceled_positions=true`]:
-          page([{ code: 'A' }])
+        [`${HOST}/api/v1/organizers/o%2F1/events/e%201/orders`]: page([{ code: 'A' }])
       });
       const { getOrders } = await load();
 
-      await expect(getOrders('o/1', 'e 1')).resolves.toEqual([{ code: 'A' }]);
-    });
-
-    it('URL-encodes organiser and event slugs for order positions', async () => {
-      useRoutes({
-        [`${HOST}/api/v1/organizers/o%2F1/events/e%201/orderpositions`]: page([{ id: 1 }])
-      });
-      const { getOrderPositions } = await load();
-
-      await expect(getOrderPositions('o/1', 'e 1')).resolves.toEqual([{ id: 1 }]);
+      await expect(getOrders({ organiser: 'o/1', event: 'e 1' })).resolves.toEqual([{ code: 'A' }]);
     });
 
     it('URL-encodes slugs that came back from the organiser list', async () => {

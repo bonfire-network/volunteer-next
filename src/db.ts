@@ -36,6 +36,7 @@ export const inTransaction = async <R>(
     await client.query('COMMIT');
     return result;
   } catch (error) {
+    console.log('THROW!');
     console.error('Rolling back transaction due to error:', error);
     await client.query('ROLLBACK');
     throw error;
