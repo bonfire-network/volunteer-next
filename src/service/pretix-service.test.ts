@@ -426,6 +426,155 @@ describe('getOrders / getOrderPositions', () => {
   });
 });
 
+describe('getOrder', () => {
+  const orderUrl = `${HOST}/api/v1/organizers/acme/events/fest/orders/ABC12?include_canceled_positions=true`;
+  const order = {
+    code: 'ABC12',
+    status: 'p',
+    customer: 'cust-1',
+    positions: [{ item: 11, canceled: false }]
+  };
+
+  it('requests the single order endpoint, including canceled positions', async () => {
+    useRoutes({ [orderUrl]: order });
+    const { getOrder } = await load();
+
+    await getOrder('acme', 'fest', 'ABC12');
+
+    expect(calledUrls()).toEqual([orderUrl]);
+  });
+
+  it('returns the order object as is, not a list', async () => {
+    useRoutes({ [orderUrl]: order });
+    const { getOrder } = await load();
+
+    await expect(getOrder('acme', 'fest', 'ABC12')).resolves.toEqual(order);
+  });
+
+  it('makes exactly one request, and does not paginate or fan out across organisers', async () => {
+    useRoutes({ [orderUrl]: order });
+    const { getOrder } = await load();
+
+    await getOrder('acme', 'fest', 'ABC12');
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(calledUrls()).not.toContain(`${HOST}/api/v1/organizers`);
+  });
+
+  it('sends the token and JSON accept headers', async () => {
+    useRoutes({ [orderUrl]: order });
+    const { getOrder } = await load();
+
+    await getOrder('acme', 'fest', 'ABC12');
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.headers).toEqual({
+      Authorization: `Token ${API_KEY}`,
+      Accept: 'application/json'
+    });
+  });
+
+  it('does not produce a double slash when the host has trailing slashes', async () => {
+    useRoutes({ [orderUrl]: order });
+    const { getOrder } = await load({ host: `${HOST}///` });
+
+    await getOrder('acme', 'fest', 'ABC12');
+
+    expect(calledUrls()).toEqual([orderUrl]);
+  });
+
+  it('uses the host from the environment at import time', async () => {
+    const other = 'https://other.example.org';
+    useRoutes({
+      [`${other}/api/v1/organizers/acme/events/fest/orders/ABC12?include_canceled_positions=true`]:
+        order
+    });
+    const { getOrder } = await load({ host: other });
+
+    await expect(getOrder('acme', 'fest', 'ABC12')).resolves.toEqual(order);
+  });
+
+  describe('slug encoding', () => {
+    it('URL-encodes the organiser, event and order code in the path', async () => {
+      useRoutes({
+        [`${HOST}/api/v1/organizers/o%2F1/events/e%201/orders/A%2FB?include_canceled_positions=true`]:
+          order
+      });
+      const { getOrder } = await load();
+
+      await expect(getOrder('o/1', 'e 1', 'A/B')).resolves.toEqual(order);
+    });
+
+    it('does not let a path-traversal slug escape its segment', async () => {
+      useRoutes({
+        [`${HOST}/api/v1/organizers/acme%20corp%2F..%2Fadmin/events/fest/orders/ABC12?include_canceled_positions=true`]:
+          order
+      });
+      const { getOrder } = await load();
+
+      await expect(getOrder('acme corp/../admin', 'fest', 'ABC12')).resolves.toEqual(order);
+    });
+
+    it('leaves ordinary slugs and codes unchanged', async () => {
+      const url = `${HOST}/api/v1/organizers/acme-2026_x/events/fest-1/orders/ABC12?include_canceled_positions=true`;
+      useRoutes({ [url]: order });
+      const { getOrder } = await load();
+
+      await expect(getOrder('acme-2026_x', 'fest-1', 'ABC12')).resolves.toEqual(order);
+    });
+  });
+
+  describe('errors', () => {
+    it('throws when PRETIX_API_KEY is missing, without calling fetch', async () => {
+      const { getOrder } = await load({ apiKey: undefined });
+
+      await expect(getOrder('acme', 'fest', 'ABC12')).rejects.toThrow(
+        'PRETIX_API_KEY missing in environment'
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('throws when PRETIX_HOST is missing, without calling fetch', async () => {
+      const { getOrder } = await load({ host: undefined });
+
+      await expect(getOrder('acme', 'fest', 'ABC12')).rejects.toThrow(
+        'PRETIX_HOST missing in environment'
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('throws with the URI and status when the order does not exist', async () => {
+      useRoutes({ [orderUrl]: () => failure(404, 'Not Found') });
+      const { getOrder } = await load();
+
+      await expect(getOrder('acme', 'fest', 'ABC12')).rejects.toThrow(
+        `Pretix call to ${orderUrl} failed: 404 Not Found`
+      );
+    });
+
+    it('throws on other non-2xx responses', async () => {
+      useRoutes({ [orderUrl]: () => failure(403, 'Forbidden') });
+      const { getOrder } = await load();
+
+      await expect(getOrder('acme', 'fest', 'ABC12')).rejects.toThrow('403 Forbidden');
+    });
+
+    it('propagates network errors from fetch', async () => {
+      fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+      const { getOrder } = await load();
+
+      await expect(getOrder('acme', 'fest', 'ABC12')).rejects.toThrow('fetch failed');
+    });
+
+    it('rejects when the body is not valid JSON', async () => {
+      fetchMock.mockResolvedValue(invalidJson());
+      const { getOrder } = await load();
+
+      await expect(getOrder('acme', 'fest', 'ABC12')).rejects.toThrow();
+    });
+  });
+});
+
 describe('hardening', () => {
   describe('pagination origin check', () => {
     it('refuses to follow a `next` URL on a different origin than PRETIX_HOST', async () => {

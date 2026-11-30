@@ -50,15 +50,21 @@ const getListFromPretix = async <T>(
   return results;
 };
 
-const getFromPretix = async <T>(endpoint: string): Promise<T> => {
+const getFromPretix = async <T>(
+  endpoint: string,
+  params: Record<string, string> = {}
+): Promise<T> => {
   if (!PRETIX_API_KEY) {
     throw new Error('PRETIX_API_KEY missing in environment');
   }
   if (!PRETIX_HOST) {
     throw new Error('PRETIX_HOST missing in environment');
   }
-  const uri = `${stripSlashes(PRETIX_HOST)}/api/v1/${endpoint}`;
-  return doFetch<T>(uri);
+  const url = new URL(`${stripSlashes(PRETIX_HOST)}/api/v1/${endpoint}`);
+  for (const [k, v] of Object.entries(params)) {
+    url.searchParams.set(k, v);
+  }
+  return doFetch<T>(url);
 };
 
 const withOrganiser =
@@ -114,8 +120,8 @@ export const getCustomers = withOrganiser<PretixCustomer>('customers');
  * @returns An array of PretixOrderPositions
  */
 export const getOrderPositions = async (
-  organiser: string,
-  event: string
+  organiser: TicketOrganiser,
+  event: TicketEvent
 ): Promise<PretixOrderPosition[]> =>
   getListFromPretix(
     `organizers/${encodeURIComponent(organiser)}/events/${encodeURIComponent(event)}/orderpositions`
@@ -127,7 +133,10 @@ export const getOrderPositions = async (
  * @param event - Optional event slug to fetch orders for. Otherwise fetches across all events
  * @returns An array of PretixOrders
  */
-export const getOrders = async (organiser: string, event?: string): Promise<PretixOrder[]> => {
+export const getOrders = async (
+  organiser: TicketOrganiser,
+  event?: TicketEvent
+): Promise<PretixOrder[]> => {
   const eventComponent = event ? `/events/${encodeURIComponent(event)}` : '';
   return getListFromPretix(`organizers/${encodeURIComponent(organiser)}${eventComponent}/orders`, {
     include_canceled_positions: 'true'
@@ -135,12 +144,34 @@ export const getOrders = async (organiser: string, event?: string): Promise<Pret
 };
 
 /**
+ * Fetches a single Order by its organiser, event, and code
+ * @param organiser Organiser slug of the Order
+ * @param event Event slug of the Order
+ * @param code Code of the Order
+ * @returns
+ */
+export const getOrder = async (
+  organiser: TicketOrganiser,
+  event: TicketEvent,
+  code: TicketOrderCode
+): Promise<PretixOrder> =>
+  getFromPretix(
+    `organizers/${encodeURIComponent(organiser)}/events/${encodeURIComponent(event)}/orders/${encodeURIComponent(code)}`,
+    {
+      include_canceled_positions: 'true'
+    }
+  );
+
+/**
  * Fetches a list of all Items from Pretix
  * @param organiser - Organiser slug to fetch orders for
  * @param event - Event slug to fetch orders for
  * @returns An array of PretixItems
  */
-export const getItems = async (organiser: string, event: string): Promise<PretixItem[]> =>
+export const getItems = async (
+  organiser: TicketOrganiser,
+  event: TicketEvent
+): Promise<PretixItem[]> =>
   getListFromPretix(
     `organizers/${encodeURIComponent(organiser)}/events/${encodeURIComponent(event)}/items`
   );

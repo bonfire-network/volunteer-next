@@ -59,8 +59,8 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  // Allow access to API routes
-  if (pathname.startsWith('/api')) {
+  // Allow access to API and webhook routes
+  if (pathname.startsWith('/api/') || pathname.startsWith('/webhook/')) {
     return NextResponse.next({
       request: {
         headers: requestHeaders
