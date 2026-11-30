@@ -4,11 +4,20 @@
  * @author Michael Townsend <@continuities>
  */
 
-const { PRETIX_API_KEY, PRETIX_HOST, PRETIX_ORGANISER } = process.env;
+const { PRETIX_API_KEY, PRETIX_HOST, PRETIX_ORGANISER, NODE_ENV } = process.env;
+
+const ORDER_FIELDS = [
+  'status',
+  'customer',
+  'event',
+  'code',
+  'positions.item',
+  'positions.canceled'
+];
 
 const stripSlashes = (host: string) => host.replace(/\/+$/, '');
 
-const doFetch = async <T>(uri: string | URL): Promise<T> => {
+const doFetch = async <T>(uri: string | URL): Promise<WithTimestamp<T>> => {
   const result = await fetch(uri, {
     headers: {
       Authorization: `Token ${PRETIX_API_KEY}`,
@@ -19,13 +28,36 @@ const doFetch = async <T>(uri: string | URL): Promise<T> => {
     throw new Error(`Pretix call to ${uri} failed: ${result.status} ${result.statusText}`);
   }
 
-  return result.json();
+  const timestamp = result.headers.get('X-Page-Generated');
+  if (!timestamp) {
+    throw new Error('Expected an X-Page-Generated header in response (╥﹏╥)');
+  }
+  const data = await result.json();
+
+  return {
+    timestamp,
+    data
+  };
+};
+
+const buildUrl = (uri: string, params: Record<string, string | string[]>): URL => {
+  const url = new URL(uri);
+  for (const [k, v] of Object.entries(params)) {
+    if (Array.isArray(v)) {
+      for (const vi of v) {
+        url.searchParams.append(k, vi);
+      }
+    } else {
+      url.searchParams.set(k, v);
+    }
+  }
+  return url;
 };
 
 const getListFromPretix = async <T>(
   endpoint: string,
-  params: Record<string, string> = {}
-): Promise<T[]> => {
+  params: Record<string, string | string[]> = {}
+): Promise<WithTimestamp<T[]>> => {
   if (!PRETIX_API_KEY) {
     throw new Error('PRETIX_API_KEY missing in environment');
   }
@@ -34,25 +66,25 @@ const getListFromPretix = async <T>(
   }
 
   const results: T[] = [];
-  const url = new URL(`${stripSlashes(PRETIX_HOST)}/api/v1/${endpoint}`);
-  for (const [k, v] of Object.entries(params)) {
-    url.searchParams.set(k, v);
-  }
+  const url = buildUrl(`${stripSlashes(PRETIX_HOST)}/api/v1/${endpoint}`, params);
+
+  let timestamp: string | undefined = undefined;
   for (let uri: string | URL | null = url; uri; ) {
-    const result: Paginated<T> = await doFetch<Paginated<T>>(uri);
-    results.push(...result.results);
-    uri = result.next;
+    const res: WithTimestamp<Paginated<T>> = await doFetch(uri);
+    results.push(...res.data.results);
+    uri = res.data.next;
     if (uri && new URL(uri).origin !== stripSlashes(PRETIX_HOST)) {
       throw new Error('Pretix pagination is redirecting outside of PRETIX_HOST');
     }
+    timestamp = timestamp ?? res.timestamp;
   }
 
-  return results;
+  return { data: results, timestamp: timestamp! };
 };
 
 const getFromPretix = async <T>(
   endpoint: string,
-  params: Record<string, string> = {}
+  params: Record<string, string | string[]> = {}
 ): Promise<T> => {
   if (!PRETIX_API_KEY) {
     throw new Error('PRETIX_API_KEY missing in environment');
@@ -60,25 +92,32 @@ const getFromPretix = async <T>(
   if (!PRETIX_HOST) {
     throw new Error('PRETIX_HOST missing in environment');
   }
-  const url = new URL(`${stripSlashes(PRETIX_HOST)}/api/v1/${endpoint}`);
-  for (const [k, v] of Object.entries(params)) {
-    url.searchParams.set(k, v);
-  }
-  return doFetch<T>(url);
+  const url = buildUrl(`${stripSlashes(PRETIX_HOST)}/api/v1/${endpoint}`, params);
+  return (await doFetch<T>(url)).data;
 };
 
 const withOrganiser =
-  <T>(endpoint: string) =>
+  <T>(endpoint: string, params: Record<string, string | string[]> = {}) =>
   async (organiser?: string): Promise<T[]> => {
     if (organiser) {
-      return await getListFromPretix(`organizers/${encodeURIComponent(organiser)}/${endpoint}`);
+      return (
+        await getListFromPretix<T>(
+          `organizers/${encodeURIComponent(organiser)}/${endpoint}`,
+          params
+        )
+      ).data;
     }
     const organisers = await getOrganisers();
     return (
       await Promise.all(
         organisers.map<Promise<T[]>>(
           async ({ slug }) =>
-            await getListFromPretix(`organizers/${encodeURIComponent(slug)}/${endpoint}`)
+            (
+              await getListFromPretix<T>(
+                `organizers/${encodeURIComponent(slug)}/${endpoint}`,
+                params
+              )
+            ).data
         )
       )
     ).flat();
@@ -97,7 +136,7 @@ export const getOrganiser = async (organiser: TicketOrganiser): Promise<PretixOr
  * @returns An array of PretixOrganisers
  */
 export const getOrganisers = async (): Promise<PretixOrganiser[]> =>
-  await getListFromPretix('organizers');
+  (await getListFromPretix<PretixOrganiser>('organizers')).data;
 
 /**
  * Fetches a list of all Events from Pretix
@@ -107,40 +146,36 @@ export const getOrganisers = async (): Promise<PretixOrganiser[]> =>
 export const getEvents = withOrganiser<PretixEvent>('events');
 
 /**
- * Fetches a list of all Customers from Pretix
- * @param organiser? - Optional Organiser slug to fetch customers for. If omitted, fetches for all organisers
- * @returns An array of PretixCustomers
- */
-export const getCustomers = withOrganiser<PretixCustomer>('customers');
-
-/**
- * Fetches a list of all OrderPositions from Pretix
- * @param organiser - Organiser slug to fetch order positions for
- * @param event - Event slug to fetch order positions for
- * @returns An array of PretixOrderPositions
- */
-export const getOrderPositions = async (
-  organiser: TicketOrganiser,
-  event: TicketEvent
-): Promise<PretixOrderPosition[]> =>
-  getListFromPretix(
-    `organizers/${encodeURIComponent(organiser)}/events/${encodeURIComponent(event)}/orderpositions`
-  );
-
-/**
  * Fetches a list of all Orders from Pretix
  * @param organiser - Organiser slug to fetch orders for
  * @param event - Optional event slug to fetch orders for. Otherwise fetches across all events
+ * @param since - Optional ISO-8601 datetime. If provided, fetches only Orders modified since this time.
  * @returns An array of PretixOrders
  */
-export const getOrders = async (
-  organiser: TicketOrganiser,
-  event?: TicketEvent
-): Promise<PretixOrder[]> => {
+export const getOrders = async ({
+  organiser,
+  event,
+  since
+}: {
+  organiser: TicketOrganiser;
+  event?: TicketEvent;
+  since?: DatetimeString;
+}): Promise<WithTimestamp<PretixOrder[]>> => {
+  const options: Record<string, string | string[]> = {
+    include_canceled_positions: 'true',
+    include: ORDER_FIELDS
+  };
   const eventComponent = event ? `/events/${encodeURIComponent(event)}` : '';
-  return getListFromPretix(`organizers/${encodeURIComponent(organiser)}${eventComponent}/orders`, {
-    include_canceled_positions: 'true'
-  });
+  if (since) {
+    options.modified_since = since;
+  }
+  if (NODE_ENV === 'production') {
+    options.testmode = 'false';
+  }
+  return getListFromPretix(
+    `organizers/${encodeURIComponent(organiser)}${eventComponent}/orders`,
+    options
+  );
 };
 
 /**
@@ -154,13 +189,19 @@ export const getOrder = async (
   organiser: TicketOrganiser,
   event: TicketEvent,
   code: TicketOrderCode
-): Promise<PretixOrder> =>
-  getFromPretix(
+): Promise<PretixOrder> => {
+  const options: Record<string, string | string[]> = {
+    include_canceled_positions: 'true',
+    include: ORDER_FIELDS
+  };
+  if (NODE_ENV === 'production') {
+    options.testmode = 'false';
+  }
+  return getFromPretix(
     `organizers/${encodeURIComponent(organiser)}/events/${encodeURIComponent(event)}/orders/${encodeURIComponent(code)}`,
-    {
-      include_canceled_positions: 'true'
-    }
+    options
   );
+};
 
 /**
  * Fetches a list of all Items from Pretix
@@ -172,9 +213,11 @@ export const getItems = async (
   organiser: TicketOrganiser,
   event: TicketEvent
 ): Promise<PretixItem[]> =>
-  getListFromPretix(
-    `organizers/${encodeURIComponent(organiser)}/events/${encodeURIComponent(event)}/items`
-  );
+  (
+    await getListFromPretix<PretixItem>(
+      `organizers/${encodeURIComponent(organiser)}/events/${encodeURIComponent(event)}/items`
+    )
+  ).data;
 /**
  * Generates a TicketingContext using the Pretix API
  * @returns A TicketingContext loaded from the Pretix API

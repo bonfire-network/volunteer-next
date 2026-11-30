@@ -4,7 +4,8 @@ import {
   addTickets,
   removeTickets,
   saveTicketSyncHistory,
-  removeShiftsForLostTickets
+  removeShiftsForLostTickets,
+  getLastSuccessfulSync
 } from '@/service/ticketing-service';
 import { syncTickets, syncTicketsForOrders } from './ticketing';
 
@@ -22,7 +23,8 @@ jest.mock('@/service/ticketing-service', () => ({
   addTickets: jest.fn(),
   removeTickets: jest.fn(),
   saveTicketSyncHistory: jest.fn(),
-  removeShiftsForLostTickets: jest.fn()
+  removeShiftsForLostTickets: jest.fn(),
+  getLastSuccessfulSync: jest.fn()
 }));
 
 const mockInTransaction = inTransaction as unknown as jest.Mock;
@@ -33,6 +35,7 @@ const mockAddTickets = addTickets as unknown as jest.Mock;
 const mockRemoveTickets = removeTickets as unknown as jest.Mock;
 const mockSaveHistory = saveTicketSyncHistory as unknown as jest.Mock;
 const mockRemoveShiftsForLostTickets = removeShiftsForLostTickets as unknown as jest.Mock;
+const mockGetLastSuccessfulSync = getLastSuccessfulSync as unknown as jest.Mock;
 
 // --- Environment ---------------------------------------------------------------
 
@@ -96,7 +99,10 @@ const setupPretix = (ordersByOrganiser: Record<string, unknown[]>) => {
   mockGetOrganiser.mockImplementation(async (slug: string) =>
     organisers.find((organiser) => organiser.slug === slug)
   );
-  mockGetOrders.mockImplementation(async (slug: string) => ordersByOrganiser[slug] ?? []);
+  mockGetOrders.mockImplementation(async ({ organiser }: { organiser: string }) => ({
+    data: ordersByOrganiser[organiser] ?? [],
+    timestamp: 'time'
+  }));
 };
 
 /** Every [account, ticket] pair that was passed to addTickets. */
@@ -118,6 +124,7 @@ beforeEach(() => {
   mockRemoveTickets.mockResolvedValue(undefined);
   mockRemoveShiftsForLostTickets.mockResolvedValue([]);
   mockSaveHistory.mockResolvedValue(undefined);
+  mockGetLastSuccessfulSync.mockResolvedValue({});
 });
 
 afterAll(() => {
@@ -162,8 +169,8 @@ describe('syncTickets', () => {
       expect(mockGetOrganisers).toHaveBeenCalledTimes(1);
       expect(mockGetOrganiser).not.toHaveBeenCalled();
       expect(mockGetOrders).toHaveBeenCalledTimes(2);
-      expect(mockGetOrders).toHaveBeenCalledWith('org-a');
-      expect(mockGetOrders).toHaveBeenCalledWith('org-b');
+      expect(mockGetOrders).toHaveBeenCalledWith({ organiser: 'org-a' });
+      expect(mockGetOrders).toHaveBeenCalledWith({ organiser: 'org-b' });
     });
 
     it('syncs only the configured organiser when PRETIX_ORGANISER is set', async () => {
@@ -176,7 +183,7 @@ describe('syncTickets', () => {
       expect(mockGetOrganiser).toHaveBeenCalledWith('org-b');
       expect(mockGetOrganisers).not.toHaveBeenCalled();
       expect(mockGetOrders).toHaveBeenCalledTimes(1);
-      expect(mockGetOrders).toHaveBeenCalledWith('org-b');
+      expect(mockGetOrders).toHaveBeenCalledWith({ organiser: 'org-b' });
     });
 
     it('syncs every organiser when PRETIX_ORGANISER is an empty string', async () => {
@@ -234,19 +241,19 @@ describe('syncTickets', () => {
 
       await syncTickets();
 
-      expect(mockSaveHistory).toHaveBeenCalledWith('pretix', 'success', client);
+      expect(mockSaveHistory).toHaveBeenCalledWith('pretix', ['org-a'], 'success', 'time', client);
     });
 
     it('does not open a transaction until every organiser’s orders have been fetched', async () => {
-      let resolveOrgB!: (orders: unknown[]) => void;
+      let resolveOrgB!: (orders: { data: unknown[] }) => void;
       mockGetOrganisers.mockResolvedValue([
         { slug: 'org-a', name: 'A' },
         { slug: 'org-b', name: 'B' }
       ]);
-      mockGetOrders.mockImplementation((slug: string) =>
-        slug === 'org-a'
-          ? Promise.resolve([makeOrder()])
-          : new Promise<unknown[]>((resolve) => (resolveOrgB = resolve))
+      mockGetOrders.mockImplementation(({ organiser }) =>
+        organiser === 'org-a'
+          ? Promise.resolve({ data: [makeOrder()] })
+          : new Promise<{ data: unknown[] }>((resolve) => (resolveOrgB = resolve))
       );
 
       const pending = syncTickets();
@@ -254,7 +261,7 @@ describe('syncTickets', () => {
 
       expect(mockInTransaction).not.toHaveBeenCalled();
 
-      resolveOrgB([]);
+      resolveOrgB({ data: [] });
       await pending;
 
       expect(mockInTransaction).toHaveBeenCalledTimes(1);
@@ -290,11 +297,11 @@ describe('syncTickets', () => {
         { slug: 'org-a', name: 'A' },
         { slug: 'org-b', name: 'B' }
       ]);
-      mockGetOrders.mockImplementation(async (slug: string) => {
-        if (slug === 'org-b') {
+      mockGetOrders.mockImplementation(async ({ organiser }) => {
+        if (organiser === 'org-b') {
           throw error;
         }
-        return [makeOrder()];
+        return { data: [makeOrder()] };
       });
 
       await expect(syncTickets()).resolves.toBeUndefined();
@@ -352,7 +359,6 @@ describe('syncTicketsForOrders', () => {
         ).resolves.toBeUndefined();
 
         expect(mockInTransaction).not.toHaveBeenCalled();
-        expect(mockSaveHistory).not.toHaveBeenCalled();
       }
     );
 
@@ -360,7 +366,7 @@ describe('syncTicketsForOrders', () => {
       setEnv('OAUTH_PROVIDER_ID', undefined);
 
       await expect(
-        syncTicketsForOrders(forOrganiser('org-a', makeOrder()), true)
+        syncTicketsForOrders(forOrganiser('org-a', makeOrder()))
       ).resolves.toBeUndefined();
 
       expect(mockInTransaction).not.toHaveBeenCalled();
@@ -384,8 +390,7 @@ describe('syncTicketsForOrders', () => {
 
     it('uses the position’s item id as the ticket id and the order’s event as the ticket event', async () => {
       await syncTicketsForOrders(
-        forOrganiser('org-a', makeOrder({ event: 'workshop', positions: positions(21) })),
-        true
+        forOrganiser('org-a', makeOrder({ event: 'workshop', positions: positions(21) }))
       );
 
       expect(savedTickets()).toEqual([['cust-1', makeTicket('org-a', 'workshop', 21)]]);
@@ -394,14 +399,14 @@ describe('syncTicketsForOrders', () => {
     it.each([['n'], ['e'], ['c']])(
       'does not add tickets for orders with status "%s"',
       async (status) => {
-        await syncTicketsForOrders(forOrganiser('org-a', makeOrder({ status })), true);
+        await syncTicketsForOrders(forOrganiser('org-a', makeOrder({ status })));
 
         expect(savedTickets()).toEqual([]);
       }
     );
 
     it.each([['n'], ['e']])('ignores orders with status "%s" entirely', async (status) => {
-      await syncTicketsForOrders(forOrganiser('org-a', makeOrder({ status })), true);
+      await syncTicketsForOrders(forOrganiser('org-a', makeOrder({ status })));
 
       expect(mockRemoveTickets).toHaveBeenCalledWith([], client);
       expect(mockRemoveShiftsForLostTickets).not.toHaveBeenCalled();
@@ -413,8 +418,7 @@ describe('syncTicketsForOrders', () => {
           'org-a',
           makeOrder({ customer: null }),
           makeOrder({ code: 'DEF34', customer: 'cust-2' })
-        ),
-        true
+        )
       );
 
       expect(mockAddTickets).toHaveBeenCalledWith(
@@ -424,7 +428,7 @@ describe('syncTicketsForOrders', () => {
     });
 
     it('ignores canceled orders that are not linked to a customer account', async () => {
-      await syncTicketsForOrders(forOrganiser('org-a', canceledOrder({ customer: null })), true);
+      await syncTicketsForOrders(forOrganiser('org-a', canceledOrder({ customer: null })));
 
       expect(mockRemoveTickets).toHaveBeenCalledWith([], client);
       expect(mockRemoveShiftsForLostTickets).not.toHaveBeenCalled();
@@ -437,8 +441,7 @@ describe('syncTicketsForOrders', () => {
           makeOrder({ code: 'A', customer: 'cust-1', positions: positions(11) }),
           makeOrder({ code: 'B', customer: 'cust-1', event: 'workshop', positions: positions(21) }),
           makeOrder({ code: 'C', customer: 'cust-2', positions: positions(12) })
-        ),
-        true
+        )
       );
 
       expect(mockAddTickets).toHaveBeenCalledWith(
@@ -452,16 +455,13 @@ describe('syncTicketsForOrders', () => {
     });
 
     it('marks each ticket with the organiser it was paired with', async () => {
-      await syncTicketsForOrders(
-        [
-          ...forOrganiser('org-a', makeOrder({ customer: 'cust-1', positions: positions(11) })),
-          ...forOrganiser(
-            'org-b',
-            makeOrder({ customer: 'cust-2', event: 'meetup', positions: positions(31) })
-          )
-        ],
-        true
-      );
+      await syncTicketsForOrders([
+        ...forOrganiser('org-a', makeOrder({ customer: 'cust-1', positions: positions(11) })),
+        ...forOrganiser(
+          'org-b',
+          makeOrder({ customer: 'cust-2', event: 'meetup', positions: positions(31) })
+        )
+      ]);
 
       expect(mockAddTickets).toHaveBeenCalledWith(
         [
@@ -474,8 +474,7 @@ describe('syncTicketsForOrders', () => {
 
     it('removes tickets from canceled orders', async () => {
       await syncTicketsForOrders(
-        forOrganiser('org-a', canceledOrder({ customer: 'cust-1', positions: positions(11) })),
-        true
+        forOrganiser('org-a', canceledOrder({ customer: 'cust-1', positions: positions(11) }))
       );
 
       expect(mockRemoveTickets).toHaveBeenCalledWith(
@@ -496,8 +495,7 @@ describe('syncTicketsForOrders', () => {
               { id: 2, item: 12, canceled: true }
             ]
           })
-        ),
-        true
+        )
       );
 
       expect(mockAddTickets).toHaveBeenCalledWith(
@@ -511,44 +509,26 @@ describe('syncTicketsForOrders', () => {
     });
 
     it('creates no tickets for a paid order that has no positions', async () => {
-      await syncTicketsForOrders(forOrganiser('org-a', makeOrder({ positions: [] })), true);
+      await syncTicketsForOrders(forOrganiser('org-a', makeOrder({ positions: [] })));
 
       expect(savedTickets()).toEqual([]);
     });
   });
 
   describe('saving', () => {
-    it('saves the tickets and the sync history in one transaction, with the same client', async () => {
-      await syncTicketsForOrders(forOrganiser('org-a', makeOrder()), true);
+    it('saves the tickets in one transaction, with the same client', async () => {
+      await syncTicketsForOrders(forOrganiser('org-a', makeOrder()));
 
       expect(mockInTransaction).toHaveBeenCalledTimes(1);
       expect(mockRemoveTickets.mock.calls[0][1]).toBe(client);
       expect(mockAddTickets).toHaveBeenCalledTimes(1);
       expect(mockAddTickets.mock.calls[0][1]).toBe(client);
-      expect(mockSaveHistory).toHaveBeenCalledTimes(1);
-      expect(mockSaveHistory.mock.calls[0][2]).toBe(client);
-    });
-
-    it('records a successful sync for the pretix provider', async () => {
-      await syncTicketsForOrders(forOrganiser('org-a', makeOrder()), true);
-
-      expect(mockSaveHistory).toHaveBeenCalledWith('pretix', 'success', client);
-    });
-
-    it('still records a successful sync when there are no orders', async () => {
-      await syncTicketsForOrders([], true);
-
-      expect(savedTickets()).toEqual([]);
-      expect(mockSaveHistory).toHaveBeenCalledWith('pretix', 'success', client);
     });
   });
 
   describe('removing the shifts of volunteers who lose a required ticket', () => {
     it('calls removeShiftsForLostTickets when there are canceled tickets', async () => {
-      await syncTicketsForOrders(
-        forOrganiser('org-a', canceledOrder({ customer: 'cust-1' })),
-        true
-      );
+      await syncTicketsForOrders(forOrganiser('org-a', canceledOrder({ customer: 'cust-1' })));
 
       expect(mockRemoveShiftsForLostTickets).toHaveBeenCalledTimes(1);
       expect(mockRemoveShiftsForLostTickets).toHaveBeenCalledWith(
@@ -561,13 +541,13 @@ describe('syncTicketsForOrders', () => {
     it('passes the configured OAuth provider id, not the ticketing provider', async () => {
       setEnv('OAUTH_PROVIDER_ID', 'some-other-auth');
 
-      await syncTicketsForOrders(forOrganiser('org-a', canceledOrder()), true);
+      await syncTicketsForOrders(forOrganiser('org-a', canceledOrder()));
 
       expect(mockRemoveShiftsForLostTickets.mock.calls[0][1]).toBe('some-other-auth');
     });
 
     it('does not check anything when there are no canceled tickets', async () => {
-      await syncTicketsForOrders(forOrganiser('org-a', makeOrder({ customer: 'cust-1' })), true);
+      await syncTicketsForOrders(forOrganiser('org-a', makeOrder({ customer: 'cust-1' })));
 
       expect(mockRemoveShiftsForLostTickets).not.toHaveBeenCalled();
     });
@@ -578,16 +558,12 @@ describe('syncTicketsForOrders', () => {
           'org-a',
           canceledOrder({ code: 'A', customer: 'cust-1' }),
           makeOrder({ code: 'P', customer: 'cust-2' })
-        ),
-        true
+        )
       );
 
-      const callOrder = [
-        mockRemoveTickets,
-        mockAddTickets,
-        mockRemoveShiftsForLostTickets,
-        mockSaveHistory
-      ].map((mock) => mock.mock.invocationCallOrder[0]);
+      const callOrder = [mockRemoveTickets, mockAddTickets, mockRemoveShiftsForLostTickets].map(
+        (mock) => mock.mock.invocationCallOrder[0]
+      );
       expect(callOrder.every((n) => typeof n === 'number')).toBe(true);
       expect(callOrder).toEqual([...callOrder].sort((a, b) => a - b));
       expect(mockInTransaction).toHaveBeenCalledTimes(1);
@@ -600,9 +576,7 @@ describe('syncTicketsForOrders', () => {
       const error = new Error('insert failed');
       mockAddTickets.mockRejectedValue(error);
 
-      await expect(syncTicketsForOrders(forOrganiser('org-a', makeOrder()), true)).rejects.toBe(
-        error
-      );
+      await expect(syncTicketsForOrders(forOrganiser('org-a', makeOrder()))).rejects.toBe(error);
 
       expect(console.error).not.toHaveBeenCalled();
       expect(mockSaveHistory).not.toHaveBeenCalled();
@@ -613,7 +587,7 @@ describe('syncTicketsForOrders', () => {
       mockRemoveShiftsForLostTickets.mockRejectedValue(error);
 
       await expect(
-        syncTicketsForOrders(forOrganiser('org-a', canceledOrder({ customer: 'cust-1' })), true)
+        syncTicketsForOrders(forOrganiser('org-a', canceledOrder({ customer: 'cust-1' })))
       ).rejects.toBe(error);
 
       expect(mockSaveHistory).not.toHaveBeenCalled();
@@ -623,9 +597,7 @@ describe('syncTicketsForOrders', () => {
       const error = new Error('could not begin transaction');
       mockInTransaction.mockRejectedValue(error);
 
-      await expect(syncTicketsForOrders(forOrganiser('org-a', makeOrder()), true)).rejects.toBe(
-        error
-      );
+      await expect(syncTicketsForOrders(forOrganiser('org-a', makeOrder()))).rejects.toBe(error);
     });
   });
 });

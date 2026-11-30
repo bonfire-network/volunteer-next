@@ -435,45 +435,47 @@ describe('saveTicketSyncHistory', () => {
 
   it.each([[undefined], ['']])('does nothing when TICKETING_PROVIDER is %p', async (value) => {
     setProvider(value);
-    await saveTicketSyncHistory('pretix', status('success'));
+    await saveTicketSyncHistory('pretix', ['org'], status('success'), 'time');
     expect(mockQuery).not.toHaveBeenCalled();
   });
 
   it('inserts one row with the provider and status', async () => {
-    await saveTicketSyncHistory('pretix', status('success'));
+    await saveTicketSyncHistory('pretix', ['org'], status('success'), 'time');
     const { sql, params } = lastQuery();
     expect(mockQuery).toHaveBeenCalledTimes(1);
-    expect(sql).toContain('INSERT INTO ticket_sync_history ("provider", "status")');
-    expect(sql).toContain('VALUES ($1, $2)');
-    expect(params).toEqual(['pretix', 'success']);
+    expect(sql).toContain(
+      'INSERT INTO ticket_sync_history ("provider", "organiser", "status", "createdAt")'
+    );
+    expect(sql).toContain('VALUES ($1, $2, $3, $4)');
+    expect(params).toEqual(['pretix', 'org', 'success', 'time']);
   });
 
   it.each([['success'], ['failure'], ['partial']])(
     'records a "%s" status as given',
     async (value) => {
-      await saveTicketSyncHistory('pretix', status(value));
-      expect(lastQuery().params).toEqual(['pretix', value]);
+      await saveTicketSyncHistory('pretix', ['org'], status(value), 'time');
+      expect(lastQuery().params).toEqual(['pretix', 'org', value, 'time']);
     }
   );
 
   it('uses the pool when no client is given', async () => {
-    await saveTicketSyncHistory('pretix', status('success'));
+    await saveTicketSyncHistory('pretix', ['org'], status('success'), 'time');
     expect(mockQuery).toHaveBeenCalledTimes(1);
   });
 
   it('uses the provided client instead of the pool', async () => {
     const { client, query } = makeClient();
-    await saveTicketSyncHistory('pretix', status('success'), client);
+    await saveTicketSyncHistory('pretix', ['org'], status('success'), 'time', client);
     expect(query).toHaveBeenCalledTimes(1);
-    expect(lastQuery(query).params).toEqual(['pretix', 'success']);
+    expect(lastQuery(query).params).toEqual(['pretix', 'org', 'success', 'time']);
     expect(mockQuery).not.toHaveBeenCalled();
   });
 
   it('propagates database errors', async () => {
     mockQuery.mockRejectedValueOnce(new Error('insert failed'));
-    await expect(saveTicketSyncHistory('pretix', status('success'))).rejects.toThrow(
-      'insert failed'
-    );
+    await expect(
+      saveTicketSyncHistory('pretix', ['org'], status('success'), 'time')
+    ).rejects.toThrow('insert failed');
   });
 });
 

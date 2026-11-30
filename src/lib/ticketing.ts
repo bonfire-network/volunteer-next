@@ -8,11 +8,13 @@ import { inTransaction } from '@/db';
 import { getOrders, getOrganiser, getOrganisers } from '@/service/pretix-service';
 import {
   addTickets,
+  getLastSuccessfulSync,
   removeShiftsForLostTickets,
   removeTickets,
   saveTicketSyncHistory
 } from '@/service/ticketing-service';
 import { isTicketingEnabled } from './environment';
+import { type PoolClient } from 'pg';
 
 /**
  * Fetches all purchased tickets from the ticketing provider
@@ -23,18 +25,45 @@ export const syncTickets = async () => {
     return;
   }
   const systemOrganiser = process.env.PRETIX_ORGANISER;
+  const ticketingProvider = process.env.TICKETING_PROVIDER as TicketProvider;
   try {
     const organisersData = systemOrganiser
       ? [await getOrganiser(systemOrganiser)]
       : await getOrganisers();
-    const orders = (
-      await Promise.all(
-        organisersData.map(async (o) =>
-          (await getOrders(o.slug)).map((or) => ({ organiser: o.slug, order: or }))
-        )
-      )
-    ).flat();
-    return await syncTicketsForOrders(orders, true);
+    const organiserKeys = organisersData.map((o) => o.slug);
+    const lastSync = await getLastSuccessfulSync(ticketingProvider, organiserKeys);
+    const organisers = await Promise.all(
+      organisersData.map<Promise<[TicketOrganiser, WithTimestamp<PretixOrder[]>]>>(async (o) => {
+        return [
+          o.slug,
+          await getOrders({
+            organiser: o.slug,
+            since: lastSync[o.slug]
+          })
+        ];
+      })
+    );
+
+    if (organisers.length === 0) {
+      return;
+    }
+
+    const earliestTimestamp = organisers.reduce((prev, curr) =>
+      new Date(prev[1].timestamp) < new Date(curr[1].timestamp) ? prev : curr
+    )[1].timestamp;
+    const orders = organisers.flatMap(([organiser, { data }]) =>
+      data.map((order) => ({ order, organiser }))
+    );
+    return await inTransaction(async (client) => {
+      await syncTicketsForOrders(orders, client);
+      await saveTicketSyncHistory(
+        ticketingProvider,
+        organiserKeys,
+        'success',
+        earliestTimestamp,
+        client
+      );
+    });
   } catch (e) {
     console.error('Failed to sync tickets', e);
     // We could save the failure to the sync history table here.
@@ -45,16 +74,15 @@ export const syncTickets = async () => {
 /**
  * Updates the ticketing tables from the provided Order information
  * @param orders Order+Organiser pairs to generate tickets from
- * @param recordHistory Whether to record this sync in the history table. Pass 'true' for full syncs.
+ * @param client Optional PoolClient for transaction support
  */
 export const syncTicketsForOrders = async (
   orders: { order: PretixOrder; organiser: TicketOrganiser }[],
-  recordHistory: boolean = false
+  client?: PoolClient
 ) => {
   if (!isTicketingEnabled()) {
     return;
   }
-  const ticketingProvider = process.env.TICKETING_PROVIDER as TicketProvider;
   const authProvider = process.env.OAUTH_PROVIDER_ID!;
   const paidTickets: [AccountId, OrderedTicket][] = [];
   const canceledTickets: [AccountId, OrderedTicket][] = [];
@@ -79,14 +107,17 @@ export const syncTicketsForOrders = async (
     }
   }
 
-  await inTransaction(async (client) => {
+  const databaseActions = async (client: PoolClient) => {
     await removeTickets(canceledTickets, client);
     await addTickets(paidTickets, client);
     if (canceledTickets.length > 0) {
       await removeShiftsForLostTickets(canceledTickets, authProvider, client);
     }
-    if (recordHistory) {
-      await saveTicketSyncHistory(ticketingProvider, 'success', client);
-    }
-  });
+  };
+
+  if (client) {
+    return databaseActions(client);
+  }
+
+  return inTransaction(databaseActions);
 };
