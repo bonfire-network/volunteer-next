@@ -52,6 +52,21 @@ Sideburn uses its Pretix instance as the authentication provider for volunteerin
 7. Set the value of `OAUTH_DISCOVERY_URL` in `.env.local` to `{PRETIX_URI}/ORG_NAME/.well-known/openid-configuration` where `{PRETIX_URI}` is the URI of your Pretix instance. For local pretix as configured in step 1, this would be `http://localhost:8000`
 8. Profit!
 
+## Ticketing integration with Pretix
+
+When using Pretix as an auth provider, volunteering can be restricted to ticket-holders. Enabling this requires the following environment:
+```
+# Ticketing integration config
+TICKETING_PROVIDER=<Your TicketProvider here. Currently only supports 'pretix'>
+TICKETING_SECRET=<A shared secret to protect webhook routes>
+
+# Pretix integration configuration
+PRETIX_HOST=<Your Pretix host here>
+PRETIX_API_KEY=<Your Pretix API token here>
+PRETIX_ORGANISER=<Your Pretix Organiser here>
+```
+[Create a webhook in Pretix](https://docs.pretix.eu/dev/api/webhooks.html) with Target URL `https://your-volunteer-portal-url/webhook/pretix/{TICKETING_SECRET}/` and select at least the "Order marked as Paid" and "Order canceled" events.
+
 ## Production
 
 ### Deploying without docker (e.g. Vercel + Neon)
