@@ -28,10 +28,7 @@ const doFetch = async <T>(uri: string | URL): Promise<WithTimestamp<T>> => {
     throw new Error(`Pretix call to ${uri} failed: ${result.status} ${result.statusText}`);
   }
 
-  const timestamp = result.headers.get('X-Page-Generated');
-  if (!timestamp) {
-    throw new Error('Expected an X-Page-Generated header in response (╥﹏╥)');
-  }
+  const timestamp = result.headers.get('X-Page-Generated') ?? 'unset';
   const data = await result.json();
 
   return {
