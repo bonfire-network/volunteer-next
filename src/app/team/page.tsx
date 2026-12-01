@@ -20,6 +20,7 @@ import { hasEventEnded, hasEventStarted } from '@/utils/date';
 import { getQualificationsForEvent } from '@/service/qualification-service';
 import AddShiftButton from '@/ui/add-shift-button';
 import { getSaveShiftAction } from '@/lib/shifts';
+import { userHasTicket } from '@/service/ticketing-service';
 
 const PAGE_KEY = 'TeamsDashboardPage';
 
@@ -35,12 +36,14 @@ export default async function TeamsDashboard({ searchParams }: PageProps<'/team'
   const filters = recordToTeamFilters(await searchParams);
   const teams = await getFilteredTeamsForEvent(event.id, filters);
   const shifts = await getShiftsForEvent(event.id);
+  const user = await currentUser();
   const shiftVolunteers = await getVolunteersForShifts(
     shifts.map((shift) => shift.id),
-    getPermissionsProfile(await currentUser()),
+    getPermissionsProfile(user),
     event.id
   );
   const hasEventAccess = await checkAuthorisation(editorRoles, true);
+  const hasTicket = await userHasTicket(user!.id, event.id);
   const leadTeamsIds = (await getMatchingRoles({ type: 'team-lead', eventId: event.id })).map(
     (role) => (role as TeamLeadRole).teamId
   );
@@ -105,7 +108,7 @@ export default async function TeamsDashboard({ searchParams }: PageProps<'/team'
         shifts={shifts}
         shiftVolunteers={shiftVolunteers}
         itemActions={itemActions}
-        showSignup={!hasEventEnded(event)}
+        showSignup={hasTicket && !hasEventEnded(event)}
       />
     </Flex>
   );
