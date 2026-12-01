@@ -56,13 +56,16 @@ export const syncTickets = async () => {
     );
     return await inTransaction(async (client) => {
       await syncTicketsForOrders(orders, client);
-      await saveTicketSyncHistory(
-        ticketingProvider,
-        organiserKeys,
-        'success',
-        earliestTimestamp,
-        client
-      );
+      if (!isNaN(Date.parse(earliestTimestamp))) {
+        // Only save sync history if there's a valid timestamp
+        await saveTicketSyncHistory(
+          ticketingProvider,
+          organiserKeys,
+          'success',
+          earliestTimestamp,
+          client
+        );
+      }
     });
   } catch (e) {
     console.error('Failed to sync tickets', e);

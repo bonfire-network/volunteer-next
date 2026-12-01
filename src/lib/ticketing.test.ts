@@ -101,7 +101,7 @@ const setupPretix = (ordersByOrganiser: Record<string, unknown[]>) => {
   );
   mockGetOrders.mockImplementation(async ({ organiser }: { organiser: string }) => ({
     data: ordersByOrganiser[organiser] ?? [],
-    timestamp: 'time'
+    timestamp: '1900-01-01T00:00:00Z'
   }));
 };
 
@@ -241,7 +241,13 @@ describe('syncTickets', () => {
 
       await syncTickets();
 
-      expect(mockSaveHistory).toHaveBeenCalledWith('pretix', ['org-a'], 'success', 'time', client);
+      expect(mockSaveHistory).toHaveBeenCalledWith(
+        'pretix',
+        ['org-a'],
+        'success',
+        '1900-01-01T00:00:00Z',
+        client
+      );
     });
 
     it('does not open a transaction until every organiser’s orders have been fetched', async () => {
