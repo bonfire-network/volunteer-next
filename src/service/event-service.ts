@@ -40,7 +40,7 @@ export const getEvents = cache(async (): Promise<EventInfo[]> => {
       "favicon",
       "shiftsLockedAt"
     FROM event
-    ORDER BY "startDate" DESC
+    ORDER BY "startDate" ASC
     `
   );
   return result.rows.map(rowToEvent);

@@ -96,6 +96,9 @@ export const shiftsToCSV = ({
     ...sortedShifts.flatMap((shift) => {
       const volunteers = shiftVolunteers[shift.id] ?? [];
       if (expandVolunteers) {
+        if (volunteers.length === 0) {
+          return [shiftToCSVRow(event, shift, teamNames[shift.teamId], '', '')];
+        }
         return volunteers.map((v) =>
           shiftToCSVRow(event, shift, teamNames[shift.teamId], v.displayName, v.email ?? '')
         );

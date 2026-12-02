@@ -62,10 +62,6 @@ export default async function EventsDashboard({ searchParams }: PageProps<`/even
 
   const shiftLockAction = async (id: EventId, locked: boolean) => {
     'use server';
-    const event = events.find((e) => e.id === id);
-    if (!event) {
-      return;
-    }
     await checkAuthorisation([{ type: 'admin' }]);
     await setEventShiftsLocked(id, locked);
     revalidatePath(getEventsPath());

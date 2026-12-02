@@ -116,7 +116,8 @@ export default async function TeamPage({ params, searchParams }: PageProps<`/tea
       unauthorized();
     }
     const shift = await getShiftById(shiftId);
-    if (!shift) {
+    const event = await getCurrentEvent();
+    if (!shift || !event) {
       notFound();
     }
     if (shift.teamId !== team.id) {
