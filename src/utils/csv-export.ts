@@ -35,24 +35,43 @@ const preventCSVInjection = (value: string): string => {
 
 const volunteerToCSVString = (volunteer: VolunteerInfo): string =>
   `${volunteer.displayName}${volunteer.email ? ` <${volunteer.email}>` : ''}`;
+
+const shiftToCSVRow = (
+  event: EventInfo,
+  shift: ShiftInfo,
+  teamColumn: string,
+  ...volunteerColumns: string[]
+): string => {
+  return [
+    eventDayToDate(event.startDate, shift.eventDay).toISOString().split('T')[0],
+    escapeForCSV(preventCSVInjection(teamColumn)),
+    escapeForCSV(preventCSVInjection(shift.title)),
+    shift.startTime,
+    shift.durationHours,
+    ...volunteerColumns.map((s) => escapeForCSV(preventCSVInjection(s)))
+  ].join(',');
+};
 /**
  * Exports shift data to CSV format
  * @param props.event The event information
  * @param props.teams The teams associated with the event
  * @param props.shifts The shifts for the event
  * @param props.shiftVolunteers A mapping of shift IDs to their assigned volunteers
+ * @param props.expandVolunteers When true, export one row per volunteer instead of one row per shift
  * @returns A string in CSV format representing the shift data
  */
 export const shiftsToCSV = ({
   event,
   teams,
   shifts,
-  shiftVolunteers
+  shiftVolunteers,
+  expandVolunteers = false
 }: {
   event: EventInfo;
   teams: TeamInfo[];
   shifts: ShiftInfo[];
   shiftVolunteers: Record<ShiftId, VolunteerInfo[]>;
+  expandVolunteers?: boolean;
 }): string => {
   const teamNames = teams.reduce<Record<TeamId, string>>((acc, team) => {
     acc[team.id] = team.name;
@@ -66,18 +85,27 @@ export const shiftsToCSV = ({
     return a.startTime.localeCompare(b.startTime);
   });
   return [
-    ['Date', 'Team', 'Shift Title', 'Start Time', 'Duration (Hours)', 'Volunteers'].join(','),
-    ...sortedShifts.map((shift) => {
+    [
+      'Date',
+      'Team',
+      'Shift Title',
+      'Start Time',
+      'Duration (Hours)',
+      ...(expandVolunteers ? ['Volunteer Name', 'Volunteer Email'] : ['Volunteers'])
+    ].join(','),
+    ...sortedShifts.flatMap((shift) => {
       const volunteers = shiftVolunteers[shift.id] ?? [];
-      const volunteerRow = volunteers.map(volunteerToCSVString).join('\r');
-      return [
-        eventDayToDate(event.startDate, shift.eventDay).toISOString().split('T')[0],
-        escapeForCSV(preventCSVInjection(teamNames[shift.teamId])),
-        escapeForCSV(preventCSVInjection(shift.title)),
-        shift.startTime,
-        shift.durationHours,
-        escapeForCSV(preventCSVInjection(volunteerRow))
-      ].join(',');
+      if (expandVolunteers) {
+        if (volunteers.length === 0) {
+          return [shiftToCSVRow(event, shift, teamNames[shift.teamId], '', '')];
+        }
+        return volunteers.map((v) =>
+          shiftToCSVRow(event, shift, teamNames[shift.teamId], v.displayName, v.email ?? '')
+        );
+      } else {
+        const volunteerColumn = volunteers.map(volunteerToCSVString).join('\r');
+        return [shiftToCSVRow(event, shift, teamNames[shift.teamId], volunteerColumn)];
+      }
     })
   ].join('\r\n');
 };

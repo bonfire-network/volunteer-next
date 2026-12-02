@@ -17,7 +17,8 @@ const rowToEvent = (row: any): EventInfo => ({
   archived: Boolean(row.archivedAt),
   logo: row.logo ?? undefined,
   logoDark: row.logo_dark ?? undefined,
-  favicon: row.favicon ?? undefined
+  favicon: row.favicon ?? undefined,
+  shiftsLocked: Boolean(row.shiftsLockedAt)
 });
 
 /**
@@ -36,9 +37,10 @@ export const getEvents = cache(async (): Promise<EventInfo[]> => {
       "archivedAt", 
       "logo", 
       "logo_dark", 
-      "favicon" 
+      "favicon",
+      "shiftsLockedAt"
     FROM event
-    ORDER BY "startDate" DESC
+    ORDER BY "startDate" ASC
     `
   );
   return result.rows.map(rowToEvent);
@@ -68,10 +70,12 @@ export const getFilteredEvents = cache(async (filter: EventFilters): Promise<Eve
       "archivedAt",
       "logo",
       "logo_dark",
-      "favicon"
+      "favicon",
+      "shiftsLockedAt"
 
     FROM event 
     ${filterConditions.length > 0 ? `WHERE ${filterConditions.join(' AND ')}` : ''}
+    ORDER BY "startDate" ASC
     `,
     filterValues
   );
@@ -94,7 +98,8 @@ export const getActiveEvents = cache(async (): Promise<EventInfo[]> => {
         "archivedAt",
         "logo",
         "logo_dark",
-        "favicon"
+        "favicon",
+        "shiftsLockedAt"
         
       FROM event
       WHERE "endDate" >= CURRENT_DATE
@@ -114,7 +119,21 @@ export const getEventsById = cache(async (eventIds: EventId[]): Promise<EventInf
     return [];
   }
   const result = await pool.query(
-    `SELECT id, name, "slug", "startDate", "endDate", "archivedAt", "logo", "logo_dark","favicon" FROM event WHERE id = ANY($1)`,
+    `
+    SELECT 
+      id, 
+      name, 
+      "slug", 
+      "startDate", 
+      "endDate", 
+      "archivedAt", 
+      "logo", 
+      "logo_dark",
+      "favicon",
+      "shiftsLockedAt"
+    FROM event 
+    WHERE id = ANY($1)
+    `,
     [eventIds]
   );
   return result.rows.map(rowToEvent);
@@ -127,7 +146,21 @@ export const getEventsById = cache(async (eventIds: EventId[]): Promise<EventInf
  */
 export const getEventBySlug = cache(async (slug: string): Promise<EventInfo | null> => {
   const result = await pool.query(
-    'SELECT id, name, "slug", "startDate", "endDate", "archivedAt", "logo", "logo_dark","favicon" FROM event WHERE "slug" = $1',
+    `
+    SELECT 
+      id, 
+      name, 
+      "slug", 
+      "startDate", 
+      "endDate",
+      "archivedAt",
+      "logo", 
+      "logo_dark",
+      "favicon",
+      "shiftsLockedAt"
+    FROM event 
+    WHERE "slug" = $1
+    `,
     [slug]
   );
   if (result.rows.length === 0) {
@@ -255,5 +288,28 @@ export const archiveEvent = async (
   } else {
     await db.query('UPDATE event SET "archivedAt" = NULL WHERE id = $1', [eventId]);
     console.info('Unarchived event with id:', eventId);
+  }
+};
+
+/**
+ * Locks or unlocks the shifts for an event
+ * @param eventId - The ID of the event whose shifts to un/lock.
+ * @param locked - Whether to locked (true) or unlocked (false) the shifts.
+ * @param client - Optional database client for transaction support.
+ */
+export const setEventShiftsLocked = async (
+  eventId: EventId,
+  locked: boolean,
+  client?: PoolClient
+): Promise<void> => {
+  const db = client || pool;
+  if (locked) {
+    await db.query('UPDATE event SET "shiftsLockedAt" = CURRENT_TIMESTAMP WHERE id = $1', [
+      eventId
+    ]);
+    console.info('Locked shifts for event with id:', eventId);
+  } else {
+    await db.query('UPDATE event SET "shiftsLockedAt" = NULL WHERE id = $1', [eventId]);
+    console.info('Unlocked shifts for event with id:', eventId);
   }
 };

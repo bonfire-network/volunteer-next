@@ -20,6 +20,8 @@ interface Props {
   onDelete?: () => Promise<void>;
   onArchive?: () => Promise<void>;
   onUnarchive?: () => Promise<void>;
+  onLockShifts?: () => Promise<void>;
+  onUnlockShifts?: () => Promise<void>;
 }
 export default function MenuCard({
   title = '',
@@ -28,7 +30,9 @@ export default function MenuCard({
   updateUri,
   onDelete,
   onArchive,
-  onUnarchive
+  onUnarchive,
+  onLockShifts,
+  onUnlockShifts
 }: Props) {
   const deleteRef = useRef<HTMLButtonElement>(null);
   const t = useTranslations('MenuCard');
@@ -47,6 +51,12 @@ export default function MenuCard({
               </IconButton>
             </DropdownMenu.Trigger>
             <DropdownMenu.Content>
+              {onLockShifts && (
+                <DropdownMenu.Item onSelect={onLockShifts}>{t('lockShifts')}</DropdownMenu.Item>
+              )}
+              {onUnlockShifts && (
+                <DropdownMenu.Item onSelect={onUnlockShifts}>{t('unlockShifts')}</DropdownMenu.Item>
+              )}
               {onArchive && (
                 <DropdownMenu.Item onSelect={onArchive}>{t('archive')}</DropdownMenu.Item>
               )}

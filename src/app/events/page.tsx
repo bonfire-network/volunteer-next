@@ -1,5 +1,10 @@
 import metadata from '@/i18n/metadata';
-import { archiveEvent, deleteEvent, getFilteredEvents } from '@/service/event-service';
+import {
+  archiveEvent,
+  deleteEvent,
+  getFilteredEvents,
+  setEventShiftsLocked
+} from '@/service/event-service';
 import { Heading, Flex, Card, Text, Button } from '@radix-ui/themes';
 import { getTranslations } from 'next-intl/server';
 import { PlusIcon, ReloadIcon } from '@radix-ui/react-icons';
@@ -55,6 +60,13 @@ export default async function EventsDashboard({ searchParams }: PageProps<`/even
     revalidatePath(getEventsPath());
   };
 
+  const shiftLockAction = async (id: EventId, locked: boolean) => {
+    'use server';
+    await checkAuthorisation([{ type: 'admin' }]);
+    await setEventShiftsLocked(id, locked);
+    revalidatePath(getEventsPath());
+  };
+
   const syncTicketsAction = async () => {
     'use server';
     await checkAuthorisation([{ type: 'admin' }]);
@@ -87,6 +99,7 @@ export default async function EventsDashboard({ searchParams }: PageProps<`/even
           event={event}
           onDelete={!hasEventStarted(event) ? deleteAction : undefined}
           onArchive={hasEventEnded(event) ? archiveAction : undefined}
+          onShiftsLock={!hasEventEnded(event) ? shiftLockAction : undefined}
           key={event.id}
           asLink
         />
