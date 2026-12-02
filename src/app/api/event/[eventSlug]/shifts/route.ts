@@ -37,7 +37,8 @@ export const GET = async (
       event,
       teams,
       shifts,
-      shiftVolunteers
+      shiftVolunteers,
+      expandVolunteers: true
     });
     return CSVResponse(csvContent, `${eventSlug}-shifts`);
   }

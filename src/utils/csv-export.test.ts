@@ -47,19 +47,40 @@ describe('shiftsToCSV', () => {
     roles: []
   };
 
-  it('should generate a CSV with correct headers and data', () => {
+  describe('should generate a CSV with correct headers and data', () => {
     const shiftVolunteers = {
       shift1: [john]
     };
+    it('should work with collapsed volunteers', () => {
+      const result = shiftsToCSV({
+        event,
+        teams,
+        shifts,
+        shiftVolunteers,
+        expandVolunteers: false
+      });
+      const expectedCSV = [
+        'Date,Team,Shift Title,Start Time,Duration (Hours),Volunteers',
+        '2026-03-11,Team Alpha,Shift 1,08:00,4,John D. <john.doe@example.com>'
+      ].join('\r\n');
 
-    const result = shiftsToCSV({ event, teams, shifts, shiftVolunteers });
+      expect(result).toBe(expectedCSV);
+    });
+    it('should work with expanded volunteers', () => {
+      const result = shiftsToCSV({
+        event,
+        teams,
+        shifts,
+        shiftVolunteers,
+        expandVolunteers: true
+      });
+      const expectedCSV = [
+        'Date,Team,Shift Title,Start Time,Duration (Hours),Volunteer Name,Volunteer Email',
+        '2026-03-11,Team Alpha,Shift 1,08:00,4,John D.,john.doe@example.com'
+      ].join('\r\n');
 
-    const expectedCSV = [
-      'Date,Team,Shift Title,Start Time,Duration (Hours),Volunteers',
-      '2026-03-11,Team Alpha,Shift 1,08:00,4,John D. <john.doe@example.com>'
-    ].join('\r\n');
-
-    expect(result).toBe(expectedCSV);
+      expect(result).toBe(expectedCSV);
+    });
   });
 
   it('should still work if fullName and email are not present', () => {
@@ -114,19 +135,31 @@ describe('shiftsToCSV', () => {
     expect(result).toBe(expectedCSV);
   });
 
-  it('should handle multiple volunteers for a shift', () => {
+  describe('should handle multiple volunteers for a shift', () => {
     const shiftVolunteers = {
       shift1: [john, jane]
     };
+    it('should collapse volunteer rows', () => {
+      const result = shiftsToCSV({ event, teams, shifts, shiftVolunteers });
 
-    const result = shiftsToCSV({ event, teams, shifts, shiftVolunteers });
+      const expectedCSV = [
+        'Date,Team,Shift Title,Start Time,Duration (Hours),Volunteers',
+        '2026-03-11,Team Alpha,Shift 1,08:00,4,"John D. <john.doe@example.com>\rJane S. <jane.smith@example.com>"'
+      ].join('\r\n');
 
-    const expectedCSV = [
-      'Date,Team,Shift Title,Start Time,Duration (Hours),Volunteers',
-      '2026-03-11,Team Alpha,Shift 1,08:00,4,"John D. <john.doe@example.com>\rJane S. <jane.smith@example.com>"'
-    ].join('\r\n');
+      expect(result).toBe(expectedCSV);
+    });
+    it('should expand volunteer rows', () => {
+      const result = shiftsToCSV({ event, teams, shifts, shiftVolunteers, expandVolunteers: true });
 
-    expect(result).toBe(expectedCSV);
+      const expectedCSV = [
+        'Date,Team,Shift Title,Start Time,Duration (Hours),Volunteer Name,Volunteer Email',
+        '2026-03-11,Team Alpha,Shift 1,08:00,4,John D.,john.doe@example.com',
+        '2026-03-11,Team Alpha,Shift 1,08:00,4,Jane S.,jane.smith@example.com'
+      ].join('\r\n');
+
+      expect(result).toBe(expectedCSV);
+    });
   });
 
   it('should handle multiple shifts and teams', () => {
