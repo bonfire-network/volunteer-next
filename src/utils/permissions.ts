@@ -24,7 +24,7 @@ type PermissionsModel = {
  */
 const PERMISSIONS: PermissionsModel = {
   VolunteerInfo: {
-    fullName: ['admin', 'organiser', 'team-lead'],
+    fullName: ['admin', 'organiser'],
     email: ['admin', 'organiser', 'team-lead'],
     roles: 'volunteer'
   }
