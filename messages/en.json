@@ -58,7 +58,8 @@
     "InfoTab": {},
     "ShiftsTab": {
       "title": "Shifts",
-      "needTicket": "You won't be able to sign up for shifts until you have a ticket to {eventName}"
+      "needTicket": "You won't be able to sign up for shifts until you have a ticket to {eventName}",
+      "shiftsLocked": "Shift signup for {eventName} is currently locked"
     },
     "VolunteersTab": {
       "title": "Volunteers",
@@ -226,6 +227,8 @@
     "delete": "Delete",
     "archive": "Archive",
     "unarchive": "Unarchive",
+    "lockShifts": "Lock shift signups",
+    "unlockShifts": "Unlock shift signups",
     "cancel": "Cancel",
     "confirmDeletion": "Confirm Deletion",
     "confirmText": "Are you sure you want to delete \"{title}\"?"
@@ -255,7 +258,8 @@
   },
   "EventCard": {
     "dateSpan": "{startDate} to {endDate}",
-    "archived": "Archived"
+    "archived": "Archived",
+    "shiftsLocked": "Shift signup locked"
   },
   "TeamCard": {
     "volunteers": "Volunteers",

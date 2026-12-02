@@ -26,16 +26,23 @@ interface Props {
   event: EventInfo;
   onDelete?: (id: EventId) => Promise<void>;
   onArchive?: (id: EventId, archived: boolean) => Promise<void>;
+  onShiftsLock?: (id: EventId, locked: boolean) => Promise<void>;
   asLink?: boolean;
 }
-export default function EventCard({ event, onDelete, asLink, onArchive }: Props) {
+export default function EventCard({ event, onDelete, asLink, onArchive, onShiftsLock }: Props) {
   const t = useTranslations('EventCard');
   const editable = !hasEventStarted(event);
   const archiveable = onArchive && hasEventEnded(event);
+  const lockable = onShiftsLock && !hasEventEnded(event);
 
   const titleContent = (
     <Flex gap="3" align="center">
       <Text>{event.name}</Text>
+      {event.shiftsLocked && (
+        <Badge variant="soft" color="orange" size="1">
+          {t('shiftsLocked')}
+        </Badge>
+      )}
       {event.archived && (
         <Badge variant="soft" color="gray" size="1">
           {t('archived')}
@@ -59,6 +66,12 @@ export default function EventCard({ event, onDelete, asLink, onArchive }: Props)
       updateUri={editable ? getUpdateEventPath(event.id) : undefined}
       onArchive={archiveable && !event.archived ? () => onArchive(event.id, true) : undefined}
       onUnarchive={archiveable && event.archived ? () => onArchive(event.id, false) : undefined}
+      onLockShifts={
+        lockable && !event.shiftsLocked ? () => onShiftsLock(event.id, true) : undefined
+      }
+      onUnlockShifts={
+        lockable && event.shiftsLocked ? () => onShiftsLock(event.id, false) : undefined
+      }
       onDelete={
         editable && onDelete
           ? async () => {
