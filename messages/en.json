@@ -231,7 +231,8 @@
     "unlockShifts": "Unlock shift signups",
     "cancel": "Cancel",
     "confirmDeletion": "Confirm Deletion",
-    "confirmText": "Are you sure you want to delete \"{title}\"?"
+    "confirmText": "Are you sure you want to delete \"{title}\"?",
+    "menu": "{title} menu"
   },
   "EventForm": {
     "eventName": "Event Name",

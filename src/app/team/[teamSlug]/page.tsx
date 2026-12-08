@@ -3,6 +3,7 @@ import metadata from '@/i18n/metadata';
 import { sendUserShiftEmail } from '@/lib/email';
 import { isTicketingEnabled } from '@/lib/environment';
 import { getDeleteShiftAction, getSaveShiftAction } from '@/lib/shifts';
+import { getEventsById } from '@/service/event-service';
 import {
   getQualificationsForEvent,
   getQualificationsForUser
@@ -116,7 +117,7 @@ export default async function TeamPage({ params, searchParams }: PageProps<`/tea
       unauthorized();
     }
     const shift = await getShiftById(shiftId);
-    const event = await getCurrentEvent();
+    const [event] = await getEventsById([team.eventId]);
     if (!shift || !event) {
       notFound();
     }

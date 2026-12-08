@@ -36,7 +36,8 @@ export default function MenuCard({
 }: Props) {
   const deleteRef = useRef<HTMLButtonElement>(null);
   const t = useTranslations('MenuCard');
-  const showMenu = updateUri || onDelete || onArchive || onUnarchive;
+  const showMenu =
+    updateUri || onDelete || onArchive || onUnarchive || onLockShifts || onUnlockShifts;
   return (
     <Card>
       <Flex justify="between" align="center">
@@ -46,7 +47,7 @@ export default function MenuCard({
         {showMenu && (
           <DropdownMenu.Root>
             <DropdownMenu.Trigger>
-              <IconButton variant="ghost" size="2">
+              <IconButton variant="ghost" size="2" aria-label={t('menu', { title })}>
                 <DotsVerticalIcon />
               </IconButton>
             </DropdownMenu.Trigger>
