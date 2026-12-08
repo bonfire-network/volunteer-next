@@ -90,6 +90,7 @@ declare global {
     slug: UrlSlug;
     startDate: Date;
     endDate: Date;
+    shiftsLocked?: boolean;
     archived?: boolean;
     logo?: string;
     logoDark?: string;

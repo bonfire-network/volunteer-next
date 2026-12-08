@@ -3,6 +3,7 @@ import metadata from '@/i18n/metadata';
 import { sendUserShiftEmail } from '@/lib/email';
 import { isTicketingEnabled } from '@/lib/environment';
 import { getDeleteShiftAction, getSaveShiftAction } from '@/lib/shifts';
+import { getEventsById } from '@/service/event-service';
 import {
   getQualificationsForEvent,
   getQualificationsForUser
@@ -85,6 +86,7 @@ export default async function TeamPage({ params, searchParams }: PageProps<`/tea
   const user = (await currentUser())!; // checkAuthorisation guarantees this is not null
   const permissions = getPermissionsProfile(user);
   const hasTicket = await userHasTicket(user.id, event.id);
+  const signupAllowed = hasTicket && !event.shiftsLocked;
   const shiftVolunteers = await getVolunteersForShifts(
     shifts.map((s) => s.id),
     permissions,
@@ -115,7 +117,8 @@ export default async function TeamPage({ params, searchParams }: PageProps<`/tea
       unauthorized();
     }
     const shift = await getShiftById(shiftId);
-    if (!shift) {
+    const [event] = await getEventsById([team.eventId]);
+    if (!shift || !event) {
       notFound();
     }
     if (shift.teamId !== team.id) {
@@ -124,6 +127,10 @@ export default async function TeamPage({ params, searchParams }: PageProps<`/tea
 
     if (isTicketingEnabled() && !(await userHasTicket(user.id, event.id))) {
       throw new Error('User does not have a ticket to this event');
+    }
+
+    if (event.shiftsLocked) {
+      throw new Error('Shift signup for this event is currently locked');
     }
 
     if (shift.requirements.length > 0) {
@@ -192,6 +199,12 @@ export default async function TeamPage({ params, searchParams }: PageProps<`/tea
     isEditable ? shifts.filter((s) => !hasShiftStarted(event, s)).map((s) => s.id) : []
   );
 
+  const callout = !hasTicket
+    ? t('needTicket', { eventName: event!.name })
+    : event.shiftsLocked
+      ? t('shiftsLocked', { eventName: event!.name })
+      : undefined;
+
   return (
     <Flex direction="column" gap="2">
       {!isEditable && (
@@ -211,9 +224,9 @@ export default async function TeamPage({ params, searchParams }: PageProps<`/tea
         onSaveShift={isEditable ? onSaveShift : undefined}
         onDeleteShift={isEditable ? onDeleteShift : undefined}
         editableShifts={editableShifts}
-        onSignup={isTicketingEnabled() && !hasTicket ? undefined : onSignup}
+        onSignup={signupAllowed ? onSignup : undefined}
         onCancel={onCancel}
-        callout={!hasTicket ? t('needTicket', { eventName: event!.name }) : undefined}
+        callout={callout}
       />
     </Flex>
   );

@@ -20,6 +20,8 @@ interface Props {
   onDelete?: () => Promise<void>;
   onArchive?: () => Promise<void>;
   onUnarchive?: () => Promise<void>;
+  onLockShifts?: () => Promise<void>;
+  onUnlockShifts?: () => Promise<void>;
 }
 export default function MenuCard({
   title = '',
@@ -28,11 +30,14 @@ export default function MenuCard({
   updateUri,
   onDelete,
   onArchive,
-  onUnarchive
+  onUnarchive,
+  onLockShifts,
+  onUnlockShifts
 }: Props) {
   const deleteRef = useRef<HTMLButtonElement>(null);
   const t = useTranslations('MenuCard');
-  const showMenu = updateUri || onDelete || onArchive || onUnarchive;
+  const showMenu =
+    updateUri || onDelete || onArchive || onUnarchive || onLockShifts || onUnlockShifts;
   return (
     <Card>
       <Flex justify="between" align="center">
@@ -42,11 +47,17 @@ export default function MenuCard({
         {showMenu && (
           <DropdownMenu.Root>
             <DropdownMenu.Trigger>
-              <IconButton variant="ghost" size="2">
+              <IconButton variant="ghost" size="2" aria-label={t('menu', { title })}>
                 <DotsVerticalIcon />
               </IconButton>
             </DropdownMenu.Trigger>
             <DropdownMenu.Content>
+              {onLockShifts && (
+                <DropdownMenu.Item onSelect={onLockShifts}>{t('lockShifts')}</DropdownMenu.Item>
+              )}
+              {onUnlockShifts && (
+                <DropdownMenu.Item onSelect={onUnlockShifts}>{t('unlockShifts')}</DropdownMenu.Item>
+              )}
               {onArchive && (
                 <DropdownMenu.Item onSelect={onArchive}>{t('archive')}</DropdownMenu.Item>
               )}

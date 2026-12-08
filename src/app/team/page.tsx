@@ -108,7 +108,7 @@ export default async function TeamsDashboard({ searchParams }: PageProps<'/team'
         shifts={shifts}
         shiftVolunteers={shiftVolunteers}
         itemActions={itemActions}
-        showSignup={hasTicket && !hasEventEnded(event)}
+        showSignup={hasTicket && !event.shiftsLocked && !hasEventEnded(event)}
       />
     </Flex>
   );
